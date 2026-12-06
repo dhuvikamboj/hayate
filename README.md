@@ -38,7 +38,7 @@ existing installs keep working; nothing else here creates the virtual pad), copy
 
 Enter the computer's LAN IP (optionally `ip:port`) in the app. A PC with several network adapters needs `GR_BIND=<that adapter's IP>` (PowerShell: `$env:GR_BIND = "192.168.31.179"`) so replies leave from the address the phone connected to; otherwise the phone shows RTT `-` / loss 100% while video still arrives. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
 
-Optional GPUI window (`ui/`, separate crate, `gpui` 0.2.2): `cargo build --release` in `server/`, then `cargo run --release` in `ui/` (`GR_BIND` and the other env knobs pass through; optional port argument). It starts the server binary (next to the UI exe or `server/target/release/`), shows the per-second input and video stats and the log tail, and has Start/Stop. Checked on Windows with the phone connected; on macOS it needs Xcode's Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`), not built there yet. No port/adapter fields in the window: set them by argument/env.
+Optional GPUI window (`ui/`, separate crate, `gpui` 0.2.2): `cargo build --release` in `server/`, then `cargo run --release` in `ui/` (`GR_BIND` and the other env knobs pass through; optional port argument). It starts the server binary (next to the UI exe or `server/target/release/`), shows the per-second input and video stats and the log tail, and has Start/Stop. Checked on Windows with the phone connected; on macOS it needs Xcode's Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`), not built there yet. Port and Adapter IP are text fields (click, type; blank = default port / all adapters; applied on the next Start; prefilled from the port argument and `GR_BIND`).
 
 ## Roadmap
 
