@@ -41,7 +41,7 @@
 
 ## Quick start
 
-**Just want to try it?** Download the APK and `Hayate-Setup-1.0.2.exe` from the [latest release](https://github.com/dhuvikamboj/hayate/releases/latest). The installer adds the Visual C++ runtime and the ViGEmBus driver if they are missing, then the host. Start **Hayate host**, press Start, and scan its QR from the app. The steps below build everything from source.
+**Just want to try it?** Download the APK and `Hayate-Setup-1.0.3.exe` from the [latest release](https://github.com/dhuvikamboj/hayate/releases/latest). The installer adds the Visual C++ runtime and the ViGEmBus driver if they are missing, then the host. Start **Hayate host**, press Start, and scan its QR from the app. The steps below build everything from source.
 
 ### 1. Run the host
 
