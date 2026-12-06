@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  * Flutter still gets every event and draws the pad from its own copy. Same wire format, heartbeat and stats as
  * lib/link.dart; the layout below MUST match Layout in lib/main.dart (same formulas, logical pixels).
  */
-class InputLink(host: InetAddress, port: Int, private val density: Float, code: String) {
+class InputLink(private val host: InetAddress, private val port: Int, private val density: Float, code: String) {
     private class Btn(val mask: Int, val x: Float, val y: Float, val r: Float)
     private class Touch(var btn: Btn?, val stick: Int, val ox: Float, val oy: Float) { var x = ox; var y = oy }
 
@@ -25,8 +25,8 @@ class InputLink(host: InetAddress, port: Int, private val density: Float, code: 
         const val RT = 1 shl 17
     }
 
-    private val sock = DatagramSocket().apply { connect(host, port); soTimeout = 200 }
-    val auth = Auth(code, "input") { runCatching { sock.send(DatagramPacket(it, it.size)) } }
+    private val sock = DatagramSocket().apply { soTimeout = 200 } // not connect()ed: a multi-homed host may answer from another IP; packets are authenticated anyway
+    val auth = Auth(code, "input") { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } }
     private val lock = Object()
     @Volatile private var running = true
     private var seq = (System.currentTimeMillis() and 0x3fffffff).toInt()
@@ -162,7 +162,7 @@ class InputLink(host: InetAddress, port: Int, private val density: Float, code: 
                 .putShort(lx.toShort()).putShort(ly.toShort()).putShort((rx + gx).coerceIn(-32767, 32767).toShort()).putShort((ry + gy).coerceIn(-32767, 32767).toShort())
                 .put(lt.toByte()).put(rt.toByte()).putShort(0).array()
         }
-        auth.seal(pkt)?.let { runCatching { sock.send(DatagramPacket(it, it.size)) } }
+        auth.seal(pkt)?.let { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } }
     }
 
     private fun echoLoop() {

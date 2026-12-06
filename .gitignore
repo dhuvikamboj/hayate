@@ -4,3 +4,4 @@
 *.iml
 /ui/target/
 gameremote.pin
+gameremote.key
