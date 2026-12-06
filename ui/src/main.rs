@@ -1,6 +1,8 @@
 //! GPUI front end for the host: spawns the `server` binary, parses its one-line-per-second stats from stdout and
 //! shows them live. Start/Stop restart the child. Port and adapter come from the same args/env the server reads
-//! (`server-ui [port]`, `GR_BIND`, ...), which the child inherits.
+//! (`server-ui [port]`, `GR_BIND`, ...), which the child inherits. The settings below the header (width, fps, bitrate,
+//! authentication, loss recovery, adaptive bitrate, pointer) are saved in `gameremote-host.conf` next to the exe and
+//! turned into the server's arguments and GR_* variables on Start.
 use gpui::{FocusHandle, KeyDownEvent, App, Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -19,9 +21,42 @@ struct Shared {
 struct Ui {
     shared: Arc<Mutex<Shared>>,
     child: Option<Child>,
-    port: String,
-    bind: String,
-    focus: [FocusHandle; 2], // port, adapter
+    f: [String; 5], // text fields: port, adapter IP, width, fps, Mbps (blank = server default)
+    flags: [bool; 4], // authentication, fast loss recovery, adaptive bitrate, pointer
+    focus: Vec<FocusHandle>,
+}
+
+const FIELDS: [&str; 5] = ["Port", "Adapter IP", "Width", "FPS", "Mbps"];
+const TOGGLES: [(&str, &str); 4] = [
+    ("Authentication", "off = anyone on the network can connect (GR_CODE=off)"),
+    ("Fast loss recovery (LTR)", "off = keyframes only (GR_NO_LTR, GR_WIN_LTR=0)"),
+    ("Adaptive bitrate", "off = ignore the phone's bitrate requests (GR_NO_ABR)"),
+    ("Mouse pointer in stream", "Windows; off = no pointer drawn (GR_NO_POINTER)"),
+];
+
+fn conf_path() -> std::path::PathBuf {
+    std::env::current_exe().unwrap().with_file_name("gameremote-host.conf")
+}
+
+impl Ui {
+    fn load(&mut self) {
+        let Ok(text) = std::fs::read_to_string(conf_path()) else { return };
+        for l in text.lines() {
+            let Some((k, v)) = l.split_once('=') else { continue };
+            if let Some(i) = FIELDS.iter().position(|f| f.eq_ignore_ascii_case(k)) {
+                if self.f[i].is_empty() { self.f[i] = v.to_string() }
+            } else if let Some(i) = k.strip_prefix("flag").and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < 4) {
+                self.flags[i] = v != "0";
+            }
+        }
+    }
+
+    fn save(&self) {
+        let mut t = String::new();
+        for (n, v) in FIELDS.iter().zip(&self.f) { t += &format!("{n}={v}\n") }
+        for (i, v) in self.flags.iter().enumerate() { t += &format!("flag{i}={}\n", *v as u8) }
+        let _ = std::fs::write(conf_path(), t);
+    }
 }
 
 fn server_path() -> std::path::PathBuf {
@@ -35,7 +70,23 @@ fn server_path() -> std::path::PathBuf {
 impl Ui {
     fn start(&mut self) {
         if self.child.is_some() { return; }
-        let mut c = match Command::new(server_path()).args(Some(&self.port).filter(|p| !p.is_empty())).env("GR_BIND", if self.bind.is_empty() { "0.0.0.0" } else { &self.bind }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        // `server <port> [maxWidth fps Mbps]`: the stream arguments need the port in front of them.
+        let [port, bind, w, fps, mbps] = &self.f;
+        let mut args: Vec<String> = Vec::new();
+        if !(w.is_empty() && fps.is_empty() && mbps.is_empty()) {
+            let d = |v: &String, def: &str| if v.is_empty() { def.to_string() } else { v.clone() };
+            args = vec![d(port, "7777"), d(w, "1280"), d(fps, "60"), d(mbps, "20")];
+        } else if !port.is_empty() {
+            args.push(port.clone());
+        }
+        let mut cmd = Command::new(server_path());
+        cmd.args(args).env("GR_BIND", if bind.is_empty() { "0.0.0.0" } else { bind.as_str() });
+        let [auth, ltr, abr, pointer] = self.flags;
+        if !auth { cmd.env("GR_CODE", "off"); }
+        if !ltr { cmd.env("GR_NO_LTR", "1").env("GR_WIN_LTR", "0"); }
+        if !abr { cmd.env("GR_NO_ABR", "1"); }
+        if !pointer { cmd.env("GR_NO_POINTER", "1"); }
+        let mut c = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             Ok(c) => c,
             Err(e) => { self.shared.lock().unwrap().log.push(format!("cannot start server: {e}")); return; }
         };
@@ -77,12 +128,23 @@ fn field(label: &'static str, text: &str, which: usize, h: &FocusHandle, win: &W
             .border_color(rgb(if focused { 0x2d7ff9 } else { 0x2a3040 })).text_sm().child(format!("{text}{}", if focused { "|" } else { "" }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |_, _, w, _| w.focus(&h2)))
             .on_key_down(cx.listener(move |this: &mut Ui, ev: &KeyDownEvent, _, cx| {
-                let t = if which == 0 { &mut this.port } else { &mut this.bind };
+                let t = &mut this.f[which];
                 let k = &ev.keystroke;
                 if k.key == "backspace" { t.pop(); }
                 else if let Some(c) = k.key_char.as_deref().filter(|c| !k.modifiers.control && !k.modifiers.platform && !c.contains(char::is_control)) { t.push_str(c) }
+                this.save();
                 cx.notify();
             })))
+}
+
+fn toggle(i: usize, on: bool, cx: &mut Context<Ui>) -> impl IntoElement {
+    let (label, hint) = TOGGLES[i];
+    div().id(label).flex().items_center().gap_2().cursor_pointer()
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, _, cx| { this.flags[i] = !this.flags[i]; this.save(); cx.notify(); }))
+        .child(div().w(px(34.)).h(px(18.)).rounded_full().bg(rgb(if on { 0x2d7ff9 } else { 0x3a4152 })).flex().items_center()
+            .child(div().w(px(14.)).h(px(14.)).rounded_full().bg(rgb(0xffffff)).ml(px(if on { 18. } else { 2. }))))
+        .child(div().text_sm().child(label))
+        .child(div().text_xs().text_color(rgb(0x8a93a6)).child(hint))
 }
 
 fn card(title: &str, body: String) -> impl IntoElement {
@@ -101,8 +163,9 @@ impl Render for Ui {
         let (running, input, video, auth) = (s.running, s.input.clone(), s.video.clone(), s.auth.clone());
         let log = s.log.iter().rev().take(14).rev().cloned().collect::<Vec<_>>();
         drop(s);
-        let (port, bind) = (self.port.clone(), self.bind.clone());
-        let (f0, f1) = (self.focus[0].clone(), self.focus[1].clone());
+        let texts = self.f.clone();
+        let handles = self.focus.clone();
+        let flags = self.flags;
         div().flex().flex_col().gap_3().p_4().size_full().bg(rgb(0x12151d)).text_color(rgb(0xe6e9ef))
             .child(div().flex().items_center().gap_3()
                 .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(if running { 0x3ecf6e } else { 0x6b7280 })))
@@ -113,9 +176,19 @@ impl Render for Ui {
                         if running { this.stop() } else { this.start() }
                         cx.notify();
                     }))))
-            .child(div().flex().gap_4().child(field("Port", &port, 0, &f0, win, cx)).child(field("Adapter IP", &bind, 1, &f1, win, cx))
-                .child(div().text_xs().text_color(rgb(0x8a93a6)).child("blank = default port / all adapters; applies on Start")))
-            .child(card("PAIRING CODE", auth.trim_start_matches("auth: ").to_string()))
+            .child(div().flex().gap_4().child(field(FIELDS[0], &texts[0], 0, &handles[0], win, cx)).child(field(FIELDS[1], &texts[1], 1, &handles[1], win, cx)))
+            .child(div().flex().gap_4().items_center()
+                .child(field(FIELDS[2], &texts[2], 2, &handles[2], win, cx)).child(field(FIELDS[3], &texts[3], 3, &handles[3], win, cx)).child(field(FIELDS[4], &texts[4], 4, &handles[4], win, cx)))
+            .child(div().text_xs().text_color(rgb(0x8a93a6)).child("Blank = server default (port 7777, all adapters, 1280 wide, 60 fps, 20 Mbps). The phone can ask for another width. Applies on Start; saved."))
+            .child(div().flex().flex_col().gap_1().children((0..4).map(|i| toggle(i, flags[i], cx))))
+            .child(div().flex().items_center().gap_3()
+                .child(div().flex_grow().child(card("PAIRING CODE", auth.trim_start_matches("auth: ").to_string())))
+                .child(button("New code", 0x3a4152).on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    // the server keeps its code in gameremote.key in its working directory (ours): delete it and restart for a new one
+                    let _ = std::fs::remove_file("gameremote.key");
+                    if this.child.is_some() { this.stop(); this.start(); }
+                    cx.notify();
+                }))))
             .child(card("INPUT (phone → host)", input))
             .child(card("VIDEO", video))
             .child(div().flex().flex_col().p_3().rounded_md().bg(rgb(0x0b0d12)).text_xs().text_color(rgb(0x9aa4b5)).flex_grow()
@@ -125,11 +198,11 @@ impl Render for Ui {
 
 fn main() {
     Application::new().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(820.), px(560.)), cx);
+        let bounds = Bounds::centered(None, size(px(820.), px(760.)), cx);
         let port = std::env::args().nth(1).unwrap_or_default();
         let bind = std::env::var("GR_BIND").unwrap_or_default();
         let win = cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, |_, cx| {
-            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, port, bind, focus: [cx.focus_handle(), cx.focus_handle()] }; u.start(); u })
+            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect() }; u.load(); u.start(); u })
         }).unwrap();
         // repaint 4x/s; the reader threads only touch the shared state
         cx.spawn(async move |cx| loop {
