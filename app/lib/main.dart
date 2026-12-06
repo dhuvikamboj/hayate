@@ -636,7 +636,7 @@ class _ControllerPageState extends State<ControllerPage> {
                           ),
                           SwitchListTile(
                             dense: true,
-                            title: const Text('Audio'),
+                            title: const Text('Sound'),
                             value: _cfg.audio,
                             onChanged: (v) {
                               setState(() => _cfg.audio = v);
@@ -645,7 +645,7 @@ class _ControllerPageState extends State<ControllerPage> {
                           ),
                           SwitchListTile(
                             dense: true,
-                            title: const Text('Adaptive bitrate'),
+                            title: const Text('Auto quality'),
                             value: _cfg.adaptive,
                             onChanged: (v) {
                               setState(() => _cfg.adaptive = v);
@@ -654,14 +654,14 @@ class _ControllerPageState extends State<ControllerPage> {
                           ),
                           SwitchListTile(
                             dense: true,
-                            title: const Text('Show stats'),
+                            title: const Text('Show speed info'),
                             value: _cfg.showStats,
                             onChanged: (v) =>
                                 setState(() => _cfg.showStats = v),
                           ),
                           SwitchListTile(
                             dense: true,
-                            title: const Text('Haptics'),
+                            title: const Text('Vibration'),
                             value: _cfg.haptics,
                             onChanged: (v) => setState(() => _cfg.haptics = v),
                           ),
@@ -693,7 +693,7 @@ class _ControllerPageState extends State<ControllerPage> {
                             children: [
                               const SizedBox(
                                 width: 92,
-                                child: Text('Gyro aim'),
+                                child: Text('Tilt to aim'),
                               ),
                               Expanded(
                                 child: SegmentedButton<int>(
@@ -706,7 +706,7 @@ class _ControllerPageState extends State<ControllerPage> {
                                     ),
                                     ButtonSegment(
                                       value: 2,
-                                      label: Text('While LT'),
+                                      label: Text('Holding LT'),
                                     ),
                                   ],
                                   selected: {_cfg.gyroMode},
@@ -720,7 +720,7 @@ class _ControllerPageState extends State<ControllerPage> {
                           ),
                           if (_cfg.gyroMode != 0)
                             slider(
-                              'Gyro sens',
+                              'Tilt sens',
                               _cfg.gyroSens,
                               0.3,
                               3,

@@ -85,7 +85,7 @@ class _SettingsPageState extends State<SettingsPage> {
           constraints: const BoxConstraints(maxWidth: 640),
           child: ListView(
             children: [
-              _head('Stream'),
+              _head('Picture and sound'),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Wrap(
@@ -104,21 +104,21 @@ class _SettingsPageState extends State<SettingsPage> {
                       onPressed: () => _preset(40, 5, true),
                     ),
                     ActionChip(
-                      label: const Text('Fixed 20 Mbps'),
+                      label: const Text('Steady quality'),
                       onPressed: () => _preset(20, 20, false),
                     ),
                   ],
                 ),
               ),
               _switch(
-                'Adaptive bitrate',
-                'Lower the quality when the link is busy; off = always ask for the maximum',
+                'Adjust quality automatically',
+                'Lowers the picture quality when the Wi-Fi is busy. Off keeps it at the best quality',
                 s.adaptive,
                 (v) => s.adaptive = v,
               ),
               _slider(
-                'Maximum bitrate',
-                'Higher = sharper picture, needs a good link',
+                'Top quality',
+                'Higher is sharper but needs good Wi-Fi',
                 s.maxMbps.toDouble(),
                 2,
                 50,
@@ -131,8 +131,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               if (s.adaptive)
                 _slider(
-                  'Lowest bitrate',
-                  'How far it may drop before it stops',
+                  'Lowest quality',
+                  'How low it may go when the Wi-Fi is bad',
                   s.minMbps.toDouble(),
                   1,
                   s.maxMbps.toDouble().clamp(2, 50),
@@ -141,7 +141,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   (v) => '${v.round()} Mbps',
                 ),
               ListTile(
-                title: const Text('Resolution'),
+                title: const Text('Picture size'),
                 subtitle: Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Wrap(
@@ -166,38 +166,38 @@ class _SettingsPageState extends State<SettingsPage> {
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  'Higher = sharper but more encode/decode delay and bandwidth. The picture pauses 1-2 s when it changes. Sizes assume a 16:9 screen.',
+                  'Bigger is sharper but needs a faster computer and Wi-Fi, and adds a little delay. The picture pauses for a moment when you change it.',
                   style: TextStyle(color: Colors.white54, fontSize: 12),
                 ),
               ),
               _switch(
                 'Video',
-                'Off = controller only: no picture, lowest bitrate',
+                'Turn off to use the phone as just a controller',
                 s.video,
                 (v) => s.video = v,
               ),
               _switch(
-                'Game audio',
-                'Off skips playing the sound (saves phone CPU)',
+                'Game sound',
+                'Turn off to mute the game on the phone',
                 s.audio,
                 (v) => s.audio = v,
               ),
-              _head('Advanced streaming'),
+              _head('If the picture glitches'),
               _switch(
-                'Fast loss recovery (LTR)',
-                'Recover from lost packets with a small frame instead of a full keyframe. Off = keyframes only',
+                'Fast recovery from lost data',
+                'Smoother picture after a Wi-Fi hiccup. Off is slower to recover',
                 s.ltr,
                 (v) => s.ltr = v,
               ),
               _switch(
-                'Resend lost packets',
-                'Ask the host to resend what was lost. Off = go straight to recovery',
+                'Ask for lost data again',
+                'Lets the computer resend what the Wi-Fi dropped',
                 s.nack,
                 (v) => s.nack = v,
               ),
               _slider(
-                'Recovery patience',
-                'How long to wait for a damaged frame before asking for a keyframe',
+                'Wait before refreshing',
+                'How long to wait for a damaged picture to fix itself before refreshing it',
                 s.giveUpMs.toDouble(),
                 20,
                 200,
@@ -206,14 +206,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => '${v.round()} ms',
               ),
               _switch(
-                'Low-latency decoder',
-                'Use the phone decoder\'s low-latency mode. Applies on connect',
+                'Faster picture decoding',
+                'Uses the phone\'s quick mode. Takes effect next time you connect',
                 s.lowLatency,
                 (v) => s.lowLatency = v,
               ),
               _slider(
-                'Audio buffer',
-                'Extra cushion against crackle; adds delay',
+                'Sound smoothing',
+                'More smoothing stops crackle but adds a little delay',
                 s.audioExtraMs.toDouble(),
                 0,
                 60,
@@ -223,8 +223,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               _head('Controls'),
               _switch(
-                'Haptics',
-                'A tick on every button press',
+                'Button vibration',
+                'A buzz when you press a button',
                 s.haptics,
                 (v) => s.haptics = v,
               ),
@@ -240,7 +240,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               _slider(
                 'Vibration strength',
-                'Motor power',
+                'How strong the buzz is',
                 s.hapticAmp.toDouble(),
                 30,
                 255,
@@ -263,8 +263,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               _slider(
-                'Pad opacity',
-                'How visible the buttons are',
+                'Button visibility',
+                'Fainter buttons let you see more of the game',
                 s.opacity,
                 0.3,
                 1,
@@ -273,8 +273,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => '${(v * 100).round()}%',
               ),
               _slider(
-                'Stick size',
-                'Thumb travel against the drawn ring',
+                'Stick reach',
+                'How far your thumb moves the stick',
                 s.stickSize,
                 0.6,
                 1.4,
@@ -283,8 +283,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => '${(v * 100).round()}%',
               ),
               _slider(
-                'Dead zone',
-                'Ignore small stick movement',
+                'Ignore small movements',
+                'Stops the stick drifting when you barely touch it',
                 s.deadzone,
                 0,
                 0.4,
@@ -293,7 +293,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => '${(v * 100).round()}%',
               ),
               ListTile(
-                title: const Text('Gyro aim'),
+                title: const Text('Tilt to aim'),
                 subtitle: Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: SegmentedButton<int>(
@@ -301,7 +301,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     segments: const [
                       ButtonSegment(value: 0, label: Text('Off')),
                       ButtonSegment(value: 1, label: Text('Always')),
-                      ButtonSegment(value: 2, label: Text('While LT')),
+                      ButtonSegment(value: 2, label: Text('Holding LT')),
                     ],
                     selected: {s.gyroMode},
                     onSelectionChanged: (v) =>
@@ -311,8 +311,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               if (s.gyroMode != 0)
                 _slider(
-                  'Gyro sensitivity',
-                  '1x = full stick at 120 deg/s',
+                  'Tilt sensitivity',
+                  'Higher turns faster when you tilt',
                   s.gyroSens,
                   0.3,
                   3,
@@ -322,8 +322,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               _head('Display'),
               _switch(
-                'Show stats',
-                'Latency and bitrate overlay while playing',
+                'Show speed info',
+                'Numbers on screen about delay and quality',
                 s.showStats,
                 (v) => s.showStats = v,
               ),
