@@ -1,0 +1,167 @@
+package com.gameremote.gameremote
+
+import android.view.MotionEvent
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/**
+ * Touch -> INPUT packet entirely in Kotlin: called from Activity.dispatchTouchEvent (before Flutter sees the
+ * event) and sends on the UI thread right away, so the Dart thread's occasional stalls can't delay input.
+ * Flutter still gets every event and draws the pad from its own copy. Same wire format, heartbeat and stats as
+ * lib/link.dart; the layout below MUST match Layout in lib/main.dart (same formulas, logical pixels).
+ */
+class InputLink(host: InetAddress, port: Int, private val density: Float) {
+    private class Btn(val mask: Int, val x: Float, val y: Float, val r: Float)
+    private class Touch(var btn: Btn?, val stick: Int, val ox: Float, val oy: Float) { var x = ox; var y = oy }
+
+    private companion object {
+        const val LT = 1 shl 16
+        const val RT = 1 shl 17
+    }
+
+    private val sock = DatagramSocket().apply { connect(host, port); soTimeout = 200 }
+    private val lock = Object()
+    @Volatile private var running = true
+    private var seq = (System.currentTimeMillis() and 0x3fffffff).toInt()
+    private var lastSendUs = 0L
+
+    // Pad state (XInput layout), and the touch that produced it.
+    private var buttons = 0; private var lx = 0; private var ly = 0; private var rx = 0; private var ry = 0
+    private var lt = 0; private var rt = 0; private var touchUs = 0L
+
+    // Layout, rebuilt when the window size changes.
+    private var lw = 0f; private var lh = 0f
+    private var btns = emptyList<Btn>()
+    private var stickR = 0f
+    private var left = floatArrayOf(); private var right = floatArrayOf() // l, t, r, b
+    private val touches = HashMap<Int, Touch>()
+
+    // Stats (under lock).
+    private val rtts = ArrayList<Long>()
+    private var sent = 0
+    private var injectNs = 0L
+    private val touchToSend = ArrayList<Long>()
+
+    init {
+        Thread({ while (running) { if (nowUs() - lastSendUs >= 3500) send(); Thread.sleep(4) } }, "input-heartbeat")
+            .apply { isDaemon = true; start() }
+        Thread(::echoLoop, "input-echo").apply { isDaemon = true; start() }
+    }
+
+    private fun nowUs() = System.nanoTime() / 1000 // CLOCK_MONOTONIC, same as Dart's Timeline.now
+
+    private fun layout(w: Float, h: Float) {
+        if (w == lw && h == lh) return
+        lw = w; lh = h
+        stickR = 0.16f * h
+        val ax = w - 0.28f * h; val ay = 0.62f * h; val d = 0.16f * h; val br = 0.085f * h
+        val px = 0.38f * w; val py = 0.70f * h; val dd = 0.12f * h; val dr = 0.065f * h
+        val top = 0.12f * h; val sr = 0.09f * h
+        btns = listOf(
+            Btn(0x8000, ax, ay - d, br), Btn(0x1000, ax, ay + d, br), Btn(0x4000, ax - d, ay, br), Btn(0x2000, ax + d, ay, br),
+            Btn(0x0001, px, py - dd, dr), Btn(0x0002, px, py + dd, dr), Btn(0x0004, px - dd, py, dr), Btn(0x0008, px + dd, py, dr),
+            Btn(LT, 0.12f * h, top, sr), Btn(0x0100, 0.36f * h, top, sr), Btn(0x0200, w - 0.36f * h, top, sr), Btn(RT, w - 0.12f * h, top, sr),
+            Btn(0x0020, w / 2 - 0.14f * h, top, 0.06f * h), Btn(0x0010, w / 2 + 0.14f * h, top, 0.06f * h),
+        )
+        left = floatArrayOf(0f, 0.25f * h, 0.30f * w, h)
+        right = floatArrayOf(0.48f * w, 0.40f * h, w - 0.52f * h, h)
+    }
+
+    private fun hit(x: Float, y: Float) = btns.firstOrNull { hypot(x - it.x, y - it.y) <= it.r * 1.15f }
+    private fun inside(z: FloatArray, x: Float, y: Float) = x >= z[0] && x < z[2] && y >= z[1] && y < z[3]
+
+    /** UI thread. [wPx]/[hPx]: the window (= Flutter view) size in pixels. */
+    fun onTouch(ev: MotionEvent, wPx: Int, hPx: Int) {
+        layout(wPx / density, hPx / density)
+        val i = ev.actionIndex
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val x = ev.getX(i) / density; val y = ev.getY(i) / density
+                val b = hit(x, y)
+                val t = when {
+                    b != null -> Touch(b, -1, x, y)
+                    inside(left, x, y) -> Touch(null, 0, x, y) // floating stick: centre where the thumb lands
+                    inside(right, x, y) -> Touch(null, 1, x, y)
+                    else -> null
+                }
+                if (t != null) touches[ev.getPointerId(i)] = t
+            }
+            MotionEvent.ACTION_MOVE -> for (k in 0 until ev.pointerCount) {
+                val t = touches[ev.getPointerId(k)] ?: continue
+                t.x = ev.getX(k) / density; t.y = ev.getY(k) / density
+                if (t.stick < 0) t.btn = hit(t.x, t.y) // slide between buttons
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> touches.remove(ev.getPointerId(i))
+            MotionEvent.ACTION_CANCEL -> touches.clear()
+        }
+        update(ev)
+    }
+
+    private fun update(ev: MotionEvent) {
+        var b = 0; var nlx = 0; var nly = 0; var nrx = 0; var nry = 0; var nlt = 0; var nrt = 0
+        for (t in touches.values) {
+            when (val m = t.btn?.mask ?: 0) { LT -> nlt = 255; RT -> nrt = 255; else -> b = b or m }
+            if (t.stick >= 0) {
+                var vx = (t.x - t.ox) / stickR; var vy = (t.y - t.oy) / stickR
+                val dist = hypot(vx, vy)
+                if (dist > 1) { vx /= dist; vy /= dist }
+                val x = (vx * 32767).roundToInt(); val y = (-vy * 32767).roundToInt()
+                if (t.stick == 0) { nlx = x; nly = y } else { nrx = x; nry = y }
+            }
+        }
+        synchronized(lock) {
+            if (b == buttons && nlx == lx && nly == ly && nrx == rx && nry == ry && nlt == lt && nrt == rt) return
+            buttons = b; lx = nlx; ly = nly; rx = nrx; ry = nry; lt = nlt; rt = nrt
+            touchUs = (if (android.os.Build.VERSION.SDK_INT >= 34) ev.eventTimeNanos else ev.eventTime * 1_000_000) / 1000
+        }
+        send(fromTouch = true)
+    }
+
+    private fun send(fromTouch: Boolean = false) {
+        val pkt = synchronized(lock) {
+            val now = nowUs()
+            seq++
+            lastSendUs = now
+            sent++
+            if (fromTouch) (now - touchUs).let { if (it in 0..500_000) touchToSend += it }
+            ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+                .put(1).put(1).putShort(buttons.toShort()).putInt(seq).putLong(now).putLong(touchUs)
+                .putShort(lx.toShort()).putShort(ly.toShort()).putShort(rx.toShort()).putShort(ry.toShort())
+                .put(lt.toByte()).put(rt.toByte()).putShort(0).array()
+        }
+        runCatching { sock.send(DatagramPacket(pkt, pkt.size)) }
+    }
+
+    private fun echoLoop() {
+        val buf = ByteArray(64)
+        val p = DatagramPacket(buf, buf.size)
+        while (running) {
+            try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { break }
+            if (p.length != 28 || buf[0].toInt() != 2) continue
+            val b = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
+            synchronized(lock) { rtts += nowUs() - b.getLong(8); injectNs = b.getInt(24).toLong() and 0xffffffffL }
+        }
+    }
+
+    fun stop() { running = false; sock.close() }
+
+    /** Same line as Link.takeStats in Dart, marked "(kotlin)". */
+    fun takeStats(): String = synchronized(lock) {
+        fun ms(us: Long) = "%.1f".format(us / 1000.0)
+        val r = rtts.sorted()
+        fun pct(p: Double) = if (r.isEmpty()) "-" else ms(r[((r.size - 1) * p).roundToInt()])
+        val loss = if (sent == 0) 0.0 else 100.0 * (1 - r.size.toDouble() / sent)
+        val t = touchToSend.sorted()
+        val touch = if (t.isEmpty()) "-" else "${ms(t[(t.size - 1) / 2])}/${ms(t[((t.size - 1) * .99).roundToInt()])} (${t.size})"
+        val line = "RTT p50 ${pct(.5)}  p99 ${pct(.99)}  max ${pct(1.0)} ms   loss ${"%.1f".format(loss.coerceIn(0.0, 100.0))}%   " +
+            "${sent * 2} pkt/s   inject ${injectNs / 1000} µs   touch→send p50/p99 $touch ms (kotlin)"
+        rtts.clear(); sent = 0; touchToSend.clear()
+        line
+    }
+}

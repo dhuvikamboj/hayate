@@ -1,0 +1,114 @@
+# gameremote
+
+Phone (Android) as a low-latency gamepad for Windows/macOS. Learning project: measure, then optimize.
+
+- `server/` — Rust host. UDP :7777 (or `cargo run --release -- <port>`). Windows: virtual Xbox 360 pad (needs the ViGEmBus driver).
+  macOS: keyboard + mouse (needs Accessibility permission for the terminal running it; without it the host
+  runs in measure-only mode). Mapping lives in `server/src/inject.rs`.
+- `server/mac/capture.swift` — macOS screen capture (ScreenCaptureKit) + hardware H.264 (VideoToolbox,
+  low-latency rate control, no B-frames, keyframes on request). Built by `cargo build`. Needs Screen Recording
+  permission for your terminal. `GR_CAPTURE=/path/to/program` swaps in any program writing the same records.
+- `server/src/bin/capture/` — Windows capture.exe, same contract as the Swift helper: DXGI Desktop Duplication
+  → D3D11 video processor (scale + NV12) → the GPU's hardware H.264 encoder via Media Foundation (NVENC, AMD
+  AMF or Intel Quick Sync, whichever the display GPU has), low-latency mode. Built by `cargo build` on Windows;
+  the server starts it from next to server.exe. No cursor in the image yet. Also sends system audio (WASAPI loopback).
+- `app/` — Flutter Android app. Sends full pad state over UDP on every touch change plus a 250 Hz
+  heartbeat; shows RTT p50/p99/max, loss, host inject time, touch→send.
+
+Video is decoded in Kotlin (`VideoReceiver.kt`, MediaCodec low-latency) onto a SurfaceView behind the
+transparent Flutter UI, so frames skip Flutter's compositor. Second/third stats lines: capture→shown p50/p99 and
+per-stage times (cap, enc, send, net, dec, show), all on the phone clock via a 10 Hz ping clock sync.
+
+Wire format: top of `server/src/main.rs` and `server/src/video.rs`.
+
+## Run
+
+```bash
+cd server && cargo run --release
+```
+
+```bash
+cd app && flutter run --release
+```
+
+Windows: install Rust (rustup, MSVC toolchain) and the ViGEmBus driver, copy this folder over, then the same
+`cd server && cargo run --release` in a terminal. Allow it through Windows Firewall (UDP 7777) when asked.
+
+Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
+
+## Roadmap
+
+1. ✅ Input path + RTT measurement
+2. ✅ Clock sync + video: capture → hardware encode → UDP → MediaCodec → SurfaceView, per-stage timing
+3. 🔶 Latency hunt (M1 Pro + Samsung SM-E146B, findings in code comments):
+   - AWDL (`sudo ifconfig awdl0 down`) removed ~90 ms WiFi spikes: RTT p99 93 → 12 ms
+   - capture at 1280 wide: encode is ~1.5–3 ms cheaper under ~1 MP
+   - encoder "companion" process: encode 12 → 7 ms (driver sizes power by declared stream rate)
+   - Exynos decoder low-latency key; this Samsung reports no real render time (→shown n/a)
+   - Exynos decode scales with pixels: ~4.5 ms fixed + ~7 ms/MP (640w: 5–7, 960w: 9–10, 1280w: 8–12 ms).
+     Resolution is not a lever though: capture→decoded p50 640w 21–24, 960w 28–31 (encode back up to
+     ~12 ms: companion seems to stop helping at 960x622), 1280w 22–25 ms. Stay at 1280. Slice/strip encoding dropped: strips encode serially
+     (+~2 ms per strip) and best case saves ~2 ms only if the phone decodes two streams in parallel
+   - backlog guard: host keeps ≤1 frame in the encoder (newest waiting frame wins); phone renders only the
+     newest decoded frame (`late N` = decoded but skipped). Steady state: never fires (late 0)
+     Decoder depth (`queued %`, `depth max`): AWDL off 0–27% / max 1; AWDL on 50–62% / max 2–4, but dec only
+     rises ~10 → 12 ms, so bursts drain fast. Dropping stale frames for a keyframe (~40 ms) wouldn't pay
+   - SPS VUI rewrite: not needed. VideoToolbox already writes bitstream_restriction with max_num_reorder_frames=0
+     (max_dec_frame_buffering=8); Exynos outputs at once (dec scales with pixels, no frame held). Revisit only for
+     a decoder that buffers by max_dec_frame_buffering (some Qualcomm): patch it to 1 on the phone
+   - Windows capture written (src/bin/capture); type-checks for x86_64-pc-windows-msvc, not yet run on a real PC
+4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
+   - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
+   - NACK retransmit (host keeps 32 frames, phone asks for missing packets after 2 ms quiet, keyframe only
+     after 50 ms): 1% loss → 0 freezes, 0 keyframes, capture→decoded p99 34–47 ms
+   - 5% loss: still 0 freezes, 0 keyframes, 1–20 frames repaired per 0.5 s; p50/p99 26–37 / 34–50 ms
+     (vs ~25 / ~35 clean). FEC not worth it on a LAN: a resend costs ~1 RTT (5 ms), FEC costs bandwidth always
+   - adaptive bitrate (RateControl.kt, phone): first-packet one-way delay over its 5 s minimum = queue;
+     >15 ms → 85% of arrival rate (≤ halve), <5 ms for 1 s → +5%/100 ms. GR_RATE=5 (5 Mbps link, 200 ms queue),
+     video playing: off (GR_NO_ABR=1) → 0 fps, endless keyframe/NACK loop; on → 48–57 fps, 2–4 Mbps,
+     0 freezes, p50/p99 36–52 / 56–94 ms (a 5 Mbps link spends ~10 ms per frame just transmitting)
+   - NACK only on evidence of loss (a later packet arrived), not timeouts: a congested link delays, it doesn't lose
+   - packet pacing (GR_PACE=<x>: token bucket at x × target bitrate, 8-packet burst, resends paced too).
+     Shallow-buffer link GR_RATE=30 GR_QUEUE_MS=5: unpaced → 0 fps, 870–1,795 NACKs/0.5 s, keyframe loop
+     (frame bursts overflow 5 ms of buffer, burst resends overflow it again); paced 1.5× → 48–57 fps, 0 NACKs,
+     0 keyframes, p50/p99 23–37 / 36–52 ms. Clean LAN paced 1.5×: still and light frames unchanged (17–28 / 26–35),
+     heavy motion (10–13 Mbps) net 3 → 9–10 ms, p50/p99 33–35 / 39–46: a frame now takes size/(1.5 × target) to
+     leave. Off by default: WiFi has deep buffers. Turn on for links that drop bursts (some routers, cellular)
+   - LTR recovery instead of keyframes (VideoToolbox has no intra-refresh; EnableLTR gives every frame a token):
+     phone ACKs each frame it feeds (type 9), host passes the token to the helper ('a'), and a give-up asks for
+     an LTR refresh ('r', KEYFRAME byte 2 bit0): a P frame predicted only from acknowledged frames.
+     Mac bench, frames 57–59 lost: plain P frame 60 decodes corrupt for good (22 dB), refresh frame 60 decodes
+     clean (73 dB) at 782 B, P-frame size. Exynos decodes refresh frames fine across the frame_num gap.
+     GR_DROP=25 (NACK can't save everything), 8 samples each: freezes per 0.5 s 1–3 either way; LTR avg
+     100–193 / max 332 ms vs keyframe-only (GR_NO_LTR=1) avg 75–318 / max 626 ms. LTR halves the worst freezes;
+     the typical one is still ~50 ms give-up wait + the refresh frame's own losses. Different video in the two
+     runs, so read it as a trend. Windows helper treats 'r' as 'k' (MF has GradualIntraRefresh, not tried)
+   - early refresh: ask for the LTR refresh with the 2nd NACK (~10–15 ms after loss, not 50 ms), keep repairing,
+     jump to the refresh as soon as it is complete. GR_DROP=25, 11 samples: freeze avg 64–234 (mostly 100–150),
+     max 317 ms vs 100–193 / 332 before: no clear gain. The wait wasn't the bottleneck: the refresh frame still
+     needs an encode slot (~12 ms) and, at 25% loss, NACK rounds of its own. At realistic loss (≤5%) NACK
+     already repairs everything, so Phase 4 is at diminishing returns. Kept (costs one extra P frame per loss)
+5. 🔶 Audio: system audio from the same ScreenCaptureKit stream, 48 kHz stereo, sent as uncompressed s16 PCM
+   (1.5 Mbps, no codec delay) in 5 ms AUDIO packets (type 10, no resend); phone plays it on a low-latency
+   AudioTrack (`AudioPlayer.kt`), latency from AudioTrack timestamps on the synced clock. Windows: WASAPI loopback of
+   the default output (Windows converts to 48 kHz float stereo), ~10 ms engine-period buffers, QPC timestamps;
+   type-checks for x86_64-pc-windows-msvc, not yet run on a real PC.
+   - SCK hands audio over in 20 ms buffers (960 frames), 20–37 ms after the first sample: that's the floor
+   - plain playback, drop above 40 ms queued: capture→played 58–66 ms but ~70 underruns/s (crackle): 20 ms
+     bursts arriving up to 17 ms late run the track dry
+   - pad silence to 30 ms after an underrun, drop above 70 ms: underruns ~6/s, but queue settles ~45–50 ms
+     and capture→played 80–87 ms. The jitter comes from SCK's bursts, so the fix is upstream: a Core Audio
+     process tap with small IO buffers (~128 frames) instead of SCK audio
+   - Core Audio process tap (default; GR_AUDIO=sck for the old path): 128-frame (2.7 ms) buffers, first sample →
+     helper 4.2 ms steady (SCK: 20–37 ms). No extra permission prompt was needed here.
+     Phone queue ("queued" is measured to the DAC, so it includes ~16 ms of Android output pipeline):
+     pad 10 / drop >30 ms → capture→played p50 33–35 ms, ~16 underruns/s, drops up to 44/s;
+     pad 18 / drop >40 ms → 43–46 ms, ~5 underruns/s, drops mostly 0. Kept 18/40
+   - remaining gaps clicked (waveform jumps); a ~2 ms fade-in on the packet after any gap (underrun, drop, loss)
+     made them inaudible: sounds clean at ~44 ms capture→played
+6. 🔶 Touch path (Flutter vs Kotlin). Measured split, 8 samples while touching:
+   - kernel event time → Activity.dispatchTouchEvent: down p50 1.7–3.4 ms, move 1.2–1.3 ms (p99 2–4.6).
+     Moves are not held to vsync: Flutter seems to request unbuffered dispatch already
+   - event time → UDP send through Flutter (Dart handler): p50 2.4–3.2 ms, p99 3.4–11.6 ms (event time is whole
+     ms, so 0–1 ms high). Flutter's share ~0.5–1 ms typical; the cost is its occasional 5–8 ms tail (Dart thread
+     busy). A Kotlin send path could only remove that share
