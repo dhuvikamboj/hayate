@@ -26,7 +26,7 @@ class InputLink(host: InetAddress, port: Int, private val density: Float, code: 
     }
 
     private val sock = DatagramSocket().apply { connect(host, port); soTimeout = 200 }
-    val auth = Auth(code) { runCatching { sock.send(DatagramPacket(it, it.size)) } }
+    val auth = Auth(code, "input") { runCatching { sock.send(DatagramPacket(it, it.size)) } }
     private val lock = Object()
     @Volatile private var running = true
     private var seq = (System.currentTimeMillis() and 0x3fffffff).toInt()

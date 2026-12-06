@@ -20,7 +20,7 @@ import javax.crypto.spec.SecretKeySpec
  * [sendRaw] puts bytes on this socket's wire; call [seal] for everything outgoing and [open] for everything received.
  */
 @SuppressLint("NewApi") // X25519 needs API 33, ChaCha20-Poly1305 needs 28: the phone this runs on is 35
-class Auth(code: String, private val sendRaw: (ByteArray) -> Unit) {
+class Auth(code: String, private val tag: String, private val sendRaw: (ByteArray) -> Unit) {
     /** "" until something happens; "ok", "code required", "wrong code" or "bad code". */
     @Volatile var status = ""
 
@@ -48,6 +48,7 @@ class Auth(code: String, private val sendRaw: (ByteArray) -> Unit) {
         val kp = KeyPairGenerator.getInstance("X25519").generateKeyPair()
         priv = kp.private
         pubA = kp.public.encoded.takeLast(32).toByteArray()
+        android.util.Log.i("Auth", "$tag hello")
         sendRaw(byteArrayOf(13, 2, 0, 0) + pubA)
     }
 
@@ -73,8 +74,9 @@ class Auth(code: String, private val sendRaw: (ByteArray) -> Unit) {
             return len
         }
         when (ty) {
-            14 -> if (len == 52 && priv != null) onChallenge(buf)
+            14 -> { android.util.Log.i("Auth", "$tag challenge len=$len priv=${priv != null}"); if (len == 52 && priv != null) onChallenge(buf) }
             17 -> if (len >= 3) {
+                android.util.Log.i("Auth", "$tag denied code=${buf[2]}")
                 if (buf[2].toInt() == 2) status = "wrong code"
                 else if (status != "wrong code" && status != "bad code") { txKey = null; rxKey = null; hello() } // host lost our session
             }
@@ -83,7 +85,7 @@ class Auth(code: String, private val sendRaw: (ByteArray) -> Unit) {
                 if (c < 0 || (top >= 0 && c <= top && (top - c >= 64 || (seen shr (top - c).toInt()) and 1L == 1L))) return -1
                 dec.init(Cipher.DECRYPT_MODE, rxKey, IvParameterSpec(nonce(c)))
                 dec.updateAAD(byteArrayOf(0x80.toByte()))
-                val n = try { dec.doFinal(buf, 9, len - 9, out, 0) } catch (_: Exception) { return -1 }
+                val n = try { dec.doFinal(buf, 9, len - 9, out, 0) } catch (e: Exception) { android.util.Log.i("Auth", "$tag decrypt failed $e"); return -1 }
                 if (top < 0 || c > top) { val sh = if (top < 0) 64 else minOf(c - top, 64L).toInt(); seen = (if (sh >= 64) 0L else seen shl sh) or 1L; top = c }
                 else seen = seen or (1L shl (top - c).toInt())
                 status = "ok"
@@ -105,6 +107,7 @@ class Auth(code: String, private val sendRaw: (ByteArray) -> Unit) {
         rxKey = SecretKeySpec(okm.copyOfRange(32, 64), "ChaCha20")
         ctr = 0; top = -1; seen = 0
         priv = null
+        android.util.Log.i("Auth", "$tag keys ready, auth sent")
         sendRaw(byteArrayOf(15, 2, 0, 0) + hmac(psk, "phone".toByteArray() + pubA + b).copyOf(16))
     }
 

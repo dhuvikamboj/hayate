@@ -27,7 +27,7 @@ class VideoReceiver(
     private val onVideoSize: (Int, Int) -> Unit,
 ) {
     @Volatile private var running = true
-    val auth = Auth(code) { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } }
+    val auth = Auth(code, "video") { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } }
     private val sock = DatagramSocket().apply {
         receiveBufferSize = 4 shl 20 // a keyframe arrives as a burst of 100+ packets
         soTimeout = 2 // the repair timers below run between packets

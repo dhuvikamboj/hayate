@@ -509,6 +509,7 @@ class _ControllerPageState extends State<ControllerPage> {
             onTap: () {},
             child: Container(
               width: 420,
+              constraints: BoxConstraints(maxHeight: box.maxHeight - 16),
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: const Color(0xFF1E2330),
@@ -533,71 +534,6 @@ class _ControllerPageState extends State<ControllerPage> {
                       ),
                     ],
                   ),
-                  SwitchListTile(
-                    dense: true,
-                    title: const Text('Show stats'),
-                    value: _cfg.showStats,
-                    onChanged: (v) => setState(() => _cfg.showStats = v),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    title: const Text('Haptics'),
-                    value: _cfg.haptics,
-                    onChanged: (v) => setState(() => _cfg.haptics = v),
-                  ),
-                  slider(
-                    'Pad opacity',
-                    _cfg.opacity,
-                    0.3,
-                    1,
-                    (x) => _cfg.opacity = x,
-                    (x) => '${(x * 100).round()}%',
-                  ),
-                  slider(
-                    'Stick size',
-                    _cfg.stickSize,
-                    0.6,
-                    1.4,
-                    (x) => _cfg.stickSize = x,
-                    (x) => '${(x * 100).round()}%',
-                  ),
-                  slider(
-                    'Dead zone',
-                    _cfg.deadzone,
-                    0,
-                    0.4,
-                    (x) => _cfg.deadzone = x,
-                    (x) => '${(x * 100).round()}%',
-                  ),
-                  Row(
-                    children: [
-                      const SizedBox(width: 92, child: Text('Gyro aim')),
-                      Expanded(
-                        child: SegmentedButton<int>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(value: 0, label: Text('Off')),
-                            ButtonSegment(value: 1, label: Text('Always')),
-                            ButtonSegment(value: 2, label: Text('While LT')),
-                          ],
-                          selected: {_cfg.gyroMode},
-                          onSelectionChanged: (v) {
-                            setState(() => _cfg.gyroMode = v.first);
-                            _push();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_cfg.gyroMode != 0)
-                    slider(
-                      'Gyro sens',
-                      _cfg.gyroSens,
-                      0.3,
-                      3,
-                      (x) => _cfg.gyroSens = x,
-                      (x) => '${x.toStringAsFixed(1)}x',
-                    ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -621,6 +557,90 @@ class _ControllerPageState extends State<ControllerPage> {
                         ),
                       ),
                     ],
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SwitchListTile(
+                            dense: true,
+                            title: const Text('Show stats'),
+                            value: _cfg.showStats,
+                            onChanged: (v) =>
+                                setState(() => _cfg.showStats = v),
+                          ),
+                          SwitchListTile(
+                            dense: true,
+                            title: const Text('Haptics'),
+                            value: _cfg.haptics,
+                            onChanged: (v) => setState(() => _cfg.haptics = v),
+                          ),
+                          slider(
+                            'Pad opacity',
+                            _cfg.opacity,
+                            0.3,
+                            1,
+                            (x) => _cfg.opacity = x,
+                            (x) => '${(x * 100).round()}%',
+                          ),
+                          slider(
+                            'Stick size',
+                            _cfg.stickSize,
+                            0.6,
+                            1.4,
+                            (x) => _cfg.stickSize = x,
+                            (x) => '${(x * 100).round()}%',
+                          ),
+                          slider(
+                            'Dead zone',
+                            _cfg.deadzone,
+                            0,
+                            0.4,
+                            (x) => _cfg.deadzone = x,
+                            (x) => '${(x * 100).round()}%',
+                          ),
+                          Row(
+                            children: [
+                              const SizedBox(
+                                width: 92,
+                                child: Text('Gyro aim'),
+                              ),
+                              Expanded(
+                                child: SegmentedButton<int>(
+                                  showSelectedIcon: false,
+                                  segments: const [
+                                    ButtonSegment(value: 0, label: Text('Off')),
+                                    ButtonSegment(
+                                      value: 1,
+                                      label: Text('Always'),
+                                    ),
+                                    ButtonSegment(
+                                      value: 2,
+                                      label: Text('While LT'),
+                                    ),
+                                  ],
+                                  selected: {_cfg.gyroMode},
+                                  onSelectionChanged: (v) {
+                                    setState(() => _cfg.gyroMode = v.first);
+                                    _push();
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_cfg.gyroMode != 0)
+                            slider(
+                              'Gyro sens',
+                              _cfg.gyroSens,
+                              0.3,
+                              3,
+                              (x) => _cfg.gyroSens = x,
+                              (x) => '${x.toStringAsFixed(1)}x',
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),

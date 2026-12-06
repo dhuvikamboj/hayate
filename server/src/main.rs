@@ -249,22 +249,22 @@ fn main() {
                 auth::Open::Drop => continue,
             };
             match (msg.first(), &video) {
-                (Some(&TYPE_PING), Some(v)) if n == 16 => {
+                (Some(&TYPE_PING), Some(v)) if msg.len() == 16 => {
                     v.set_dest(from);
                     let _ = auth::send_to(&sock, &pong(msg, t_host_us), from);
                     continue;
                 }
                 (Some(&TYPE_KEYFRAME), Some(v)) => {
-                    if !no_ltr && n >= 3 && msg[2] & 1 != 0 { v.request_refresh() } else { v.request_keyframe() }
+                    if !no_ltr && msg.len() >= 3 && msg[2] & 1 != 0 { v.request_refresh() } else { v.request_keyframe() }
                     continue;
                 }
-                (Some(&TYPE_BITRATE), Some(v)) if n == 8 => {
+                (Some(&TYPE_BITRATE), Some(v)) if msg.len() == 8 => {
                     if !no_abr {
                         v.set_bitrate(u32::from_le_bytes(msg[4..8].try_into().unwrap()));
                     }
                     continue;
                 }
-                (Some(&TYPE_ACK), Some(v)) if n == 8 => {
+                (Some(&TYPE_ACK), Some(v)) if msg.len() == 8 => {
                     v.ack(u32::from_le_bytes(msg[4..8].try_into().unwrap()));
                     continue;
                 }
