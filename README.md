@@ -58,7 +58,14 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
    - SPS VUI rewrite: not needed. VideoToolbox already writes bitstream_restriction with max_num_reorder_frames=0
      (max_dec_frame_buffering=8); Exynos outputs at once (dec scales with pixels, no frame held). Revisit only for
      a decoder that buffers by max_dec_frame_buffering (some Qualcomm): patch it to 1 on the phone
-   - Windows capture written (src/bin/capture); type-checks for x86_64-pc-windows-msvc, not yet run on a real PC
+   - Windows capture (src/bin/capture), run on a PC (RTX 4070, NVENC H.264 MFT, 1280x720, browser playing video), phone on WiFi:
+     first runs enc 50-66 ms, 18-27 fps, capture→decoded p50 63-76 / p99 81-118 ms (Mac ~25-35). Not a held frame (the
+     MFT never asked for more input; duplicate-frame flush never fired) but the encoder stalling on GPU work still queued
+     behind the browser's video decode: waiting for the copy + NV12 conversion to finish before ProcessInput (D3D11 event
+     query, 1.7 ms avg) gives 60 fps, enc 17-22 ms, capture→decoded p50/p99 30-38 / 44-48 ms, 0 loss. Also set:
+     AVEncCommonRealTime + QualityVsSpeed 0 (mft in→out 25.5 → 20.8 ms before the wait). GR_NO_GPU_WAIT=1 turns the wait off,
+     GR_GPU_TIME=1 logs it. Open on Windows: PC audio underruns ~5/s (capture→played 21-27 ms), picture quality not checked,
+     no cursor, no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
    - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
    - NACK retransmit (host keeps 32 frames, phone asks for missing packets after 2 ms quiet, keyframe only
@@ -94,7 +101,7 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
    (1.5 Mbps, no codec delay) in 5 ms AUDIO packets (type 10, no resend); phone plays it on a low-latency
    AudioTrack (`AudioPlayer.kt`), latency from AudioTrack timestamps on the synced clock. Windows: WASAPI loopback of
    the default output (Windows converts to 48 kHz float stereo), ~10 ms engine-period buffers, QPC timestamps;
-   type-checks for x86_64-pc-windows-msvc, not yet run on a real PC.
+   runs on a real PC (capture→played 21-27 ms, but ~5 underruns/s there: not fixed).
    - SCK hands audio over in 20 ms buffers (960 frames), 20–37 ms after the first sample: that's the floor
    - plain playback, drop above 40 ms queued: capture→played 58–66 ms but ~70 underruns/s (crackle): 20 ms
      bursts arriving up to 17 ms late run the track dry
