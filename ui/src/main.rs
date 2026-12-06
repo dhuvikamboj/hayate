@@ -126,7 +126,7 @@ impl Ui {
             std::thread::spawn(move || {
                 for line in BufReader::new(r).lines().map_while(Result::ok) {
                     let mut s = sh.lock().unwrap();
-                    if line.starts_with("auth:") { s.auth = line.clone() } else if line.starts_with("pkts/s") { s.input = line.clone() } else if line.starts_with("video") { s.video = line.clone() }
+                    if line.starts_with("auth: pairing code") || line.starts_with("auth: OFF") { s.auth = line.clone() } else if line.starts_with("pkts/s") { s.input = line.clone() } else if line.starts_with("video") { s.video = line.clone() }
                     s.log.push(line);
                     let n = s.log.len();
                     if n > 200 { s.log.drain(..n - 200); }
