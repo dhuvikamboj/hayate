@@ -439,7 +439,10 @@ class _ControllerPageState extends State<ControllerPage> {
     }
     _update(e);
     if (b != null && _cfg.haptics)
-      _video.invokeMethod('haptic', {'ms': _cfg.hapticMs});
+      _video.invokeMethod('haptic', {
+        'ms': _cfg.hapticMs,
+        'amp': _cfg.hapticAmp,
+      });
   }
 
   void _move(PointerMoveEvent e) {

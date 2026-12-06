@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'settings.dart';
 
@@ -188,20 +189,37 @@ class _SettingsPageState extends State<SettingsPage> {
                 s.haptics,
                 (v) => s.haptics = v,
               ),
-              ListTile(
-                title: const Text('Haptic strength'),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 20, label: Text('Light')),
-                      ButtonSegment(value: 40, label: Text('Medium')),
-                      ButtonSegment(value: 70, label: Text('Strong')),
-                    ],
-                    selected: {s.hapticMs},
-                    onSelectionChanged: (v) =>
-                        setState(() => s.hapticMs = v.first),
+              _slider(
+                'Vibration length',
+                'Longer is easier to feel',
+                s.hapticMs.toDouble(),
+                10,
+                120,
+                11,
+                (v) => s.hapticMs = v.round(),
+                (v) => '${v.round()} ms',
+              ),
+              _slider(
+                'Vibration strength',
+                'Motor power',
+                s.hapticAmp.toDouble(),
+                30,
+                255,
+                15,
+                (v) => s.hapticAmp = v.round(),
+                (v) => '${(v / 255 * 100).round()}%',
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: () =>
+                        const MethodChannel('gameremote/video').invokeMethod(
+                          'haptic',
+                          {'ms': s.hapticMs, 'amp': s.hapticAmp},
+                        ),
+                    child: const Text('Test vibration'),
                   ),
                 ),
               ),

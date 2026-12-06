@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class Settings {
   bool showStats = true;
   bool haptics = true;
+  int hapticAmp = 255; // 1..255
   int hapticMs = 40; // pulse length: 20 light, 40 medium, 70 strong
   double opacity = 0.8; // pad drawing, 0.3..1
   double deadzone = 0.08; // stick, fraction of travel
@@ -28,6 +29,7 @@ class Settings {
       ..showStats = p.getBool('showStats') ?? true
       ..haptics = p.getBool('haptics') ?? true
       ..hapticMs = p.getInt('hapticMs') ?? 40
+      ..hapticAmp = p.getInt('hapticAmp') ?? 255
       ..opacity = p.getDouble('opacity') ?? 0.8
       ..deadzone = p.getDouble('deadzone') ?? 0.08
       ..stickSize = p.getDouble('stickSize') ?? 1.0
@@ -54,6 +56,7 @@ class Settings {
     await p.setBool('showStats', showStats);
     await p.setBool('haptics', haptics);
     await p.setInt('hapticMs', hapticMs);
+    await p.setInt('hapticAmp', hapticAmp);
     await p.setDouble('opacity', opacity);
     await p.setDouble('deadzone', deadzone);
     await p.setDouble('stickSize', stickSize);
@@ -78,6 +81,7 @@ class Settings {
     showStats = d.showStats;
     haptics = d.haptics;
     hapticMs = d.hapticMs;
+    hapticAmp = d.hapticAmp;
     opacity = d.opacity;
     deadzone = d.deadzone;
     stickSize = d.stickSize;
