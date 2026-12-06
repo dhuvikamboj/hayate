@@ -39,7 +39,7 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     @Volatile var stickScale = 1f
     @Volatile var rumbleOn = true // Settings: Game rumble
     @Volatile var rumbleScale = 1f // Settings: Rumble strength, 0.1..1
-    @Volatile var onRumble: ((Int) -> Unit)? = null // 0..255 strength; the game's rumble request (host type 19)
+    @Volatile var onRumble: ((Int, Int) -> Unit)? = null // large, small motor 0..255 each, after the strength setting (host type 19)
     @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
 
     // Gyro aiming adds to the right stick. mode 0 off, 1 always, 2 only while LT is held. sens 1 = full stick at 120 deg/s.
@@ -196,7 +196,10 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
             try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { if (!running) break else continue }
             val n = auth.open(buf, p.length, plain)
             if (n == 4 && plain[0].toInt() == 19) { // RUMBLE [19, 1, large, small]
-                if (rumbleOn) onRumble?.invoke(maxOf(plain[2].toInt() and 0xff, plain[3].toInt() and 0xff).let { if (it == 0) 0 else (it * rumbleScale).roundToInt().coerceIn(1, 255) })
+                if (rumbleOn) {
+                    fun scaled(v: Int) = if (v == 0) 0 else (v * rumbleScale).roundToInt().coerceIn(1, 255)
+                    onRumble?.invoke(scaled(plain[2].toInt() and 0xff), scaled(plain[3].toInt() and 0xff))
+                }
                 continue
             }
             if (n != 28 || plain[0].toInt() != 2) continue

@@ -65,12 +65,7 @@ class MainActivity : FlutterActivity() {
                     videoPin = call.argument<String>("pin") ?: ""
                     if (call.argument<Boolean>("kotlinInput") == true && input == null) {
                         input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density, videoPin).also { l ->
-                            var rumbleAmp = 0; var rumbleUntil = 0L
-                            l.onRumble = { amp -> // host repeats every 500 ms while the game rumbles; re-arming the motor every time cancelled and restarted it
-                                val now = SystemClock.elapsedRealtime()
-                                if (amp == 0) { if (rumbleAmp != 0) vibrator().cancel(); rumbleAmp = 0 }
-                                else if (amp != rumbleAmp || now > rumbleUntil - 300) { buzz(900, amp); rumbleAmp = amp; rumbleUntil = now + 900 }
-                            }
+                            l.onRumble = { large, small -> rumble.set(large, small) }
                         }
                         startGyro()
                     }
@@ -103,7 +98,7 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
-                "stop" -> { videoHost = null; stopVideo(); stopGyro(); input?.stop(); input = null; result.success(null) }
+                "stop" -> { videoHost = null; rumble.cancel(); stopVideo(); stopGyro(); input?.stop(); input = null; result.success(null) }
                 "stats" -> {
                     val now = SystemClock.elapsedRealtime()
                     val window = ((now - lastStatsMs) / 1000.0).coerceAtLeast(0.001)
@@ -129,6 +124,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun vibrator() = getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
+    private val rumble = Rumble { vibrator() }
 
     // Not USAGE_TOUCH (the default for EFFECT_CLICK): Android drops those when the system's "touch feedback" is off.
     private fun buzz(ms: Int, amp: Int) {

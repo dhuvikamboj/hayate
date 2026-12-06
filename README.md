@@ -24,7 +24,7 @@
 - **Controller:** a full Xbox-style pad: two fixed sticks you can also click (L3/R3), D-pad, A/B/X/Y, bumpers, Back, Start and the Guide button, and analog triggers (slide a finger down the trigger for a partial pull). Optional gyro aim (always, or only while pulling LT). The touch path runs in Kotlin, about 1 ms from touch to packet.
 - **Video:** hardware H.264 (NVENC, AMD AMF, Intel Quick Sync or Apple VideoToolbox), 60 fps, 540p to 1440p wide, decoded on the phone straight onto a surface.
 - **Audio:** the PC's sound output as uncompressed 48 kHz stereo, so there is no codec delay.
-- **Rumble:** force feedback from the game reaches the phone's vibrator (Windows host).
+- **Rumble:** force feedback from the game reaches the phone's vibrator (Windows host). The Xbox pad's two motors are imitated: the large motor as a steady rumble, the small motor as fast pulses, both together as a rumble with a boost on every pulse. It stops by itself if the PC goes quiet.
 - **Loss recovery for Wi-Fi:** lost packets are re-requested, lost frames are repaired with long-term-reference frames instead of full keyframes, and the bitrate adapts to the link.
 - **Security:** a pairing code, an X25519 key exchange and ChaCha20-Poly1305 on every packet.
 - **Pairing:** scan the QR shown in the host window, type the code, or pick the host from the discovery list.
@@ -114,6 +114,7 @@ Useful environment variables (the host window sets the common ones for you):
 | `GR_CODE=<code>` or `off` | Use a fixed pairing code, or turn authentication and encryption off |
 | `GR_NO_LTR=1`, `GR_WIN_LTR=0` | Recover from loss with keyframes only |
 | `GR_NO_ABR=1` | Ignore the phone's bitrate requests |
+| `GR_PAD_ON_DEMAND=1` | Windows: plug the virtual controller in when the phone sends input and unplug it after 10 s of silence, like a real pad. Default is plugged in from the start, which suits games that only look for controllers at launch |
 | `GR_NO_POINTER=1` | Do not draw the mouse pointer into the stream |
 | `GR_PACE=<x>` | Pace video packets at x times the target bitrate (for links that drop bursts) |
 | `GR_AUDIO=sck` | macOS: use ScreenCaptureKit audio instead of the Core Audio tap |

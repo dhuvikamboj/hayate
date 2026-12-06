@@ -318,6 +318,9 @@ fn main() {
         }
 
         if stats_since.elapsed() >= Duration::from_secs(1) {
+            if let Some(inj) = injector.as_mut() {
+                inj.idle();
+            }
             if stats.applied > 0 {
                 println!(
                     "pkts/s {:4}  lost {:3}  stale {:3}  max gap {:5.1} ms  inject avg {:5.1} us max {:6.1} us",

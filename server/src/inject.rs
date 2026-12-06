@@ -13,6 +13,7 @@ pub use keyboard_mouse::*;
 mod windows_impl {
     use super::Pad;
     use std::sync::{atomic::{AtomicU16, Ordering}, Arc};
+    use std::time::{Duration, Instant};
     use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
     pub const BACKEND: &str = "ViGEm virtual Xbox 360 pad";
@@ -21,20 +22,44 @@ mod windows_impl {
         target: Xbox360Wired<Client>,
         last: Option<Pad>,
         rumble: Arc<AtomicU16>, // (large motor << 8) | small motor, as the game last asked
+        plugged: bool,
+        on_demand: bool, // GR_PAD_ON_DEMAND=1: the pad appears when the phone sends input and goes away when it stops, like a real pad
+        last_input: Instant,
     }
 
     impl Injector {
         pub fn new() -> Result<Self, String> {
             let client = Client::connect().map_err(|e| format!("ViGEmBus not reachable ({e:?}); install the ViGEmBus driver"))?;
-            let mut target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
-            target.plugin().map_err(|e| format!("{e:?}"))?;
-            target.wait_ready().map_err(|e| format!("{e:?}"))?;
-            let rumble = Arc::new(AtomicU16::new(0));
-            let r = rumble.clone();
-            if let Ok(n) = target.request_notification() {
+            let target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
+            let on_demand = std::env::var("GR_PAD_ON_DEMAND").is_ok_and(|v| v == "1");
+            let mut me = Self { target, last: None, rumble: Arc::new(AtomicU16::new(0)), plugged: false, on_demand, last_input: Instant::now() };
+            if !on_demand {
+                me.plug()?; // default: the pad is there from the start, so games that only look for controllers at launch find it
+            }
+            Ok(me)
+        }
+
+        fn plug(&mut self) -> Result<(), String> {
+            self.target.plugin().map_err(|e| format!("{e:?}"))?;
+            self.target.wait_ready().map_err(|e| format!("{e:?}"))?;
+            self.rumble.store(0, Ordering::Relaxed);
+            let r = self.rumble.clone();
+            if let Ok(n) = self.target.request_notification() {
                 n.spawn_thread(move |_, d| r.store((d.large_motor as u16) << 8 | d.small_motor as u16, Ordering::Relaxed));
             }
-            Ok(Self { target, last: None, rumble })
+            self.plugged = true;
+            Ok(())
+        }
+
+        /// Called about once a second. With GR_PAD_ON_DEMAND=1 the pad is unplugged after 10 s without input.
+        pub fn idle(&mut self) {
+            if self.on_demand && self.plugged && self.last_input.elapsed() > Duration::from_secs(10) {
+                let _ = self.target.unplug();
+                self.plugged = false;
+                self.last = None;
+                self.rumble.store(0, Ordering::Relaxed);
+                println!("virtual pad unplugged (phone idle for 10 s)");
+            }
         }
 
         /// What the game currently asks the pad's motors to do: (large << 8) | small.
@@ -43,6 +68,13 @@ mod windows_impl {
         }
 
         pub fn apply(&mut self, pad: &Pad, _dt: f32) {
+            self.last_input = Instant::now();
+            if !self.plugged {
+                match self.plug() {
+                    Ok(()) => println!("virtual pad plugged in (phone connected)"),
+                    Err(e) => return eprintln!("could not plug in the virtual pad: {e}"),
+                }
+            }
             if self.last == Some(*pad) {
                 return; // the driver call is the expensive part; skip it when nothing changed
             }
@@ -137,6 +169,8 @@ mod keyboard_mouse {
         pub fn rumble(&self) -> u16 {
             0
         }
+
+        pub fn idle(&mut self) {}
 
         pub fn apply(&mut self, pad: &Pad, dt: f32) {
             let now = held(pad);
