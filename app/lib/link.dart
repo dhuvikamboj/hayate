@@ -14,7 +14,13 @@ class PadState {
   int touchUs = 0; // timestamp of the touch that produced this state
 
   bool sameAs(PadState o) =>
-      buttons == o.buttons && lx == o.lx && ly == o.ly && rx == o.rx && ry == o.ry && lt == o.lt && rt == o.rt;
+      buttons == o.buttons &&
+      lx == o.lx &&
+      ly == o.ly &&
+      rx == o.rx &&
+      ry == o.ry &&
+      lt == o.lt &&
+      rt == o.rt;
 
   void copyFrom(PadState o) {
     buttons = o.buttons;
@@ -86,7 +92,8 @@ class Link {
   /// Call right after pad changed because of a touch.
   void sendNow() {
     final d = nowUs() - pad.touchUs;
-    if (d >= 0 && d < 500000) _touchToSendUs.add(d); // ignore if clocks turn out not to match
+    if (d >= 0 && d < 500000)
+      _touchToSendUs.add(d); // ignore if clocks turn out not to match
     _send();
   }
 
@@ -109,12 +116,16 @@ class Link {
   String takeStats() {
     final r = _rttUs..sort();
     String ms(int us) => (us / 1000).toStringAsFixed(1);
-    String pct(double p) => r.isEmpty ? '-' : ms(r[((r.length - 1) * p).round()]);
+    String pct(double p) =>
+        r.isEmpty ? '-' : ms(r[((r.length - 1) * p).round()]);
     final loss = _sent == 0 ? 0 : 100 * (1 - r.length / _sent);
     // Event time comes in whole ms (MotionEvent.getEventTime), so this reads 0-1 ms high.
     final t = _touchToSendUs..sort();
-    final touch = t.isEmpty ? '-' : '${ms(t[(t.length - 1) ~/ 2])}/${ms(t[((t.length - 1) * .99).round()])} (${t.length})';
-    final s = 'RTT p50 ${pct(.5)}  p99 ${pct(.99)}  max ${pct(1)} ms   '
+    final touch = t.isEmpty
+        ? '-'
+        : '${ms(t[(t.length - 1) ~/ 2])}/${ms(t[((t.length - 1) * .99).round()])} (${t.length})';
+    final s =
+        'RTT p50 ${pct(.5)}  p99 ${pct(.99)}  max ${pct(1)} ms   '
         'loss ${loss.clamp(0, 100).toStringAsFixed(1)}%   ${_sent * 2} pkt/s   '
         'inject ${(_injectNs / 1000).toStringAsFixed(0)} µs   touch→send p50/p99 $touch ms';
     r.clear();

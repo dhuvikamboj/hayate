@@ -35,6 +35,11 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
     private var buttons = 0; private var lx = 0; private var ly = 0; private var rx = 0; private var ry = 0
     private var lt = 0; private var rt = 0; private var touchUs = 0L
 
+    // User settings (menu). stickScale: thumb travel as a fraction of the drawn ring radius; deadzone: 0..0.4 of travel.
+    @Volatile var deadzone = 0f
+    @Volatile var stickScale = 1f
+    @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
+
     // Layout, rebuilt when the window size changes.
     private var lw = 0f; private var lh = 0f
     private var btns = emptyList<Btn>()
@@ -79,6 +84,7 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
     /** UI thread. [wPx]/[hPx]: the window (= Flutter view) size in pixels. */
     fun onTouch(ev: MotionEvent, wPx: Int, hPx: Int) {
         layout(wPx / density, hPx / density)
+        if (!enabled) { if (touches.isNotEmpty()) { touches.clear(); update(ev) }; return }
         val i = ev.actionIndex
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -108,9 +114,15 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
         for (t in touches.values) {
             when (val m = t.btn?.mask ?: 0) { LT -> nlt = 255; RT -> nrt = 255; else -> b = b or m }
             if (t.stick >= 0) {
-                var vx = (t.x - t.ox) / stickR; var vy = (t.y - t.oy) / stickR
+                var vx = (t.x - t.ox) / (stickR * stickScale); var vy = (t.y - t.oy) / (stickR * stickScale)
                 val dist = hypot(vx, vy)
                 if (dist > 1) { vx /= dist; vy /= dist }
+                val dz = deadzone
+                val d = hypot(vx, vy)
+                if (dz > 0f && d > 0f) { // radial dead zone, rescaled so full deflection is still 1.0
+                    val f = (if (d <= dz) 0f else (d - dz) / (1 - dz)) / d
+                    vx *= f; vy *= f
+                }
                 val x = (vx * 32767).roundToInt(); val y = (-vy * 32767).roundToInt()
                 if (t.stick == 0) { nlx = x; nly = y } else { nrx = x; nry = y }
             }

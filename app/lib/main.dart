@@ -3,18 +3,20 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'link.dart';
+import 'settings.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  runApp(MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData.dark(),
-    home: const ConnectPage(),
-  ));
+  runApp(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(),
+      home: const ConnectPage(),
+    ),
+  );
 }
 
 class ConnectPage extends StatefulWidget {
@@ -25,49 +27,143 @@ class ConnectPage extends StatefulWidget {
 
 class _ConnectPageState extends State<ConnectPage> {
   final _ip = TextEditingController();
+  Settings _s = Settings();
   String? _error;
+  bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) => _ip.text = p.getString('host') ?? '');
+    Settings.load().then(
+      (s) => setState(() {
+        _s = s;
+        _loaded = true;
+        if (s.hosts.isNotEmpty) _ip.text = s.hosts.first;
+      }),
+    );
   }
 
-  Future<void> _connect() async {
-    final parts = _ip.text.trim().split(':');
+  Future<void> _connect([String? text]) async {
+    final t = (text ?? _ip.text).trim();
+    final parts = t.split(':');
     final addr = InternetAddress.tryParse(parts[0]);
     final port = parts.length > 1 ? int.tryParse(parts[1]) : hostPort;
     if (addr == null || port == null || parts.length > 2) {
-      return setState(() => _error = 'Enter the host IPv4 address, e.g. 192.168.1.20 or 192.168.1.20:7777');
+      return setState(
+        () => _error =
+            'Enter the host IPv4 address, e.g. 192.168.1.20 or 192.168.1.20:7777',
+      );
     }
-    (await SharedPreferences.getInstance()).setString('host', _ip.text.trim());
+    setState(() => _error = null);
+    _s.remember(t);
+    await _s.save();
     if (!mounted) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ControllerPage(host: addr, port: port)));
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ControllerPage(host: addr, port: port, settings: _s),
+      ),
+    );
+    if (mounted) setState(() {}); // recents order may have changed
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 360,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(
-                controller: _ip,
-                keyboardType: TextInputType.text, // a number pad has no ":" for ip:port
-                decoration: InputDecoration(labelText: 'Host IP[:port], default port $hostPort', errorText: _error),
-                onSubmitted: (_) => _connect(),
+  Widget build(BuildContext context) {
+    final field = TextField(
+      controller: _ip,
+      keyboardType: TextInputType.text, // a number pad has no ":" for ip:port
+      decoration: InputDecoration(
+        labelText: 'Host IP[:port]',
+        helperText: 'default port $hostPort',
+        errorText: _error,
+        border: const OutlineInputBorder(),
+        prefixIcon: const Icon(Icons.computer),
+      ),
+      onSubmitted: (_) => _connect(),
+    );
+    final connect = FilledButton.icon(
+      onPressed: _connect,
+      icon: const Icon(Icons.sports_esports),
+      label: const Text('Connect'),
+      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+    );
+    final recents = ListView(
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text('Recent hosts', style: TextStyle(color: Colors.white54)),
+        ),
+        if (_loaded && _s.hosts.isEmpty)
+          const Text('None yet', style: TextStyle(color: Colors.white30)),
+        for (final h in _s.hosts)
+          Card(
+            color: const Color(0xFF1E2330),
+            child: ListTile(
+              leading: const Icon(Icons.history, color: Colors.white54),
+              title: Text(h),
+              onTap: () => _connect(h),
+              trailing: IconButton(
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () {
+                  setState(() => _s.hosts.remove(h));
+                  _s.save();
+                },
               ),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: _connect, child: const Text('Connect')),
-            ]),
+            ),
+          ),
+      ],
+    );
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF12151D), Color(0xFF1B2440)],
           ),
         ),
-      );
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'GameRemote',
+                        style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Text(
+                        'Phone gamepad + low-latency stream',
+                        style: TextStyle(color: Colors.white54),
+                      ),
+                      const SizedBox(height: 24),
+                      field,
+                      const SizedBox(height: 16),
+                      connect,
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 32),
+                Expanded(child: recents),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ---------- layout ----------
 
-const ltBit = 1 << 16, rtBit = 1 << 17; // not real XInput bits: become analog triggers
+const ltBit = 1 << 16,
+    rtBit = 1 << 17; // not real XInput bits: become analog triggers
 
 class Btn {
   Btn(this.label, this.mask, this.c, this.r);
@@ -78,9 +174,12 @@ class Btn {
 }
 
 class Layout {
-  Layout(Size s) {
+  Layout(Size s, [double stickScale = 1]) {
     final w = s.width, h = s.height;
-    stickR = 0.16 * h;
+    stickR =
+        0.16 *
+        h *
+        stickScale; // ring radius = thumb travel (Kotlin: stickR * stickScale, same product)
     final abxy = Offset(w - 0.28 * h, 0.62 * h), d = 0.16 * h, br = 0.085 * h;
     final dpad = Offset(0.38 * w, 0.70 * h), dd = 0.12 * h, dr = 0.065 * h;
     final top = 0.12 * h, sr = 0.09 * h;
@@ -110,7 +209,8 @@ class Layout {
 
   Btn? hit(Offset p) {
     for (final b in buttons) {
-      if ((p - b.c).distance <= b.r * 1.15) return b; // a little slop around each button
+      if ((p - b.c).distance <= b.r * 1.15)
+        return b; // a little slop around each button
     }
     return null;
   }
@@ -127,7 +227,13 @@ class _Touch {
 // ---------- controller ----------
 
 class ControllerPage extends StatefulWidget {
-  const ControllerPage({super.key, required this.host, required this.port});
+  const ControllerPage({
+    super.key,
+    required this.host,
+    required this.port,
+    required this.settings,
+  });
+  final Settings settings;
   final InternetAddress host;
   final int port;
   @override
@@ -140,24 +246,37 @@ const _video = MethodChannel('gameremote/video');
 const _kotlinInput = !bool.fromEnvironment('FLUTTER_INPUT');
 
 class _ControllerPageState extends State<ControllerPage> {
-  late final Link _link = _kotlinInput ? Link(widget.host, widget.port) : (Link(widget.host, widget.port)..start());
+  late final Link _link = _kotlinInput
+      ? Link(widget.host, widget.port)
+      : (Link(widget.host, widget.port)..start());
   final _touches = <int, _Touch>{};
   final _next = PadState();
   Layout? _layout;
   String _stats = 'connecting…';
   String _videoStats = '';
   late final Timer _statsTimer;
+  bool _menu = false;
+  Settings get _cfg => widget.settings;
 
   @override
   void initState() {
     super.initState();
     // Video is decoded natively (Kotlin) onto a surface behind this transparent page.
-    _video.invokeMethod('start', {'host': widget.host.address, 'port': widget.port, 'kotlinInput': _kotlinInput});
+    _video
+        .invokeMethod('start', {
+          'host': widget.host.address,
+          'port': widget.port,
+          'kotlinInput': _kotlinInput,
+        })
+        .then((_) => _push());
     _statsTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       final v = await _video.invokeMethod<String>('stats') ?? '';
       if (!mounted) return;
       setState(() {
-        _stats = _kotlinInput ? '' : _link.takeStats(); // Kotlin's input line comes with the video stats
+        _stats = _kotlinInput
+            ? ''
+            : _link
+                  .takeStats(); // Kotlin's input line comes with the video stats
         _videoStats = v;
       });
     });
@@ -171,22 +290,46 @@ class _ControllerPageState extends State<ControllerPage> {
     super.dispose();
   }
 
+  // Tell Kotlin (which reads the touches) the settings that change how they map; enabled=false while the menu is up.
+  void _push() => _video.invokeMethod('settings', {
+    'deadzone': _cfg.deadzone,
+    'stickScale': _cfg.stickSize,
+    'enabled': !_menu,
+  });
+
+  void _setMenu(bool open) {
+    setState(() => _menu = open);
+    if (open) {
+      _touches.clear();
+      _update(null);
+    } else {
+      _cfg.save();
+    }
+    _push();
+  }
+
   void _down(PointerDownEvent e) {
+    if (_menu) return;
     final l = _layout!, p = e.localPosition;
     final b = l.hit(p);
     if (b != null) {
       _touches[e.pointer] = _Touch(btn: b, origin: p);
     } else if (l.leftZone.contains(p)) {
-      _touches[e.pointer] = _Touch(stick: 0, origin: p); // floating stick: centre where the thumb lands
+      _touches[e.pointer] = _Touch(
+        stick: 0,
+        origin: p,
+      ); // floating stick: centre where the thumb lands
     } else if (l.rightZone.contains(p)) {
       _touches[e.pointer] = _Touch(stick: 1, origin: p);
     } else {
       return;
     }
     _update(e);
+    if (b != null && _cfg.haptics) HapticFeedback.selectionClick();
   }
 
   void _move(PointerMoveEvent e) {
+    if (_menu) return;
     final t = _touches[e.pointer];
     if (t == null) return;
     t.pos = e.localPosition;
@@ -198,7 +341,7 @@ class _ControllerPageState extends State<ControllerPage> {
     if (_touches.remove(e.pointer) != null) _update(e);
   }
 
-  void _update(PointerEvent e) {
+  void _update(PointerEvent? e) {
     final s = _next
       ..buttons = 0
       ..lx = 0
@@ -219,6 +362,12 @@ class _ControllerPageState extends State<ControllerPage> {
       if (t.stick != null) {
         var v = (t.pos - t.origin) / _layout!.stickR;
         if (v.distance > 1) v = v / v.distance;
+        final dz = _cfg.deadzone, d = v.distance;
+        if (dz > 0 && d > 0)
+          v =
+              v *
+              ((d <= dz ? 0 : (d - dz) / (1 - dz)) /
+                  d); // same radial dead zone as InputLink.kt
         final x = (v.dx * 32767).round(), y = (-v.dy * 32767).round();
         if (t.stick == 0) {
           s.lx = x;
@@ -230,84 +379,274 @@ class _ControllerPageState extends State<ControllerPage> {
       }
     }
     if (s.sameAs(_link.pad)) return;
-    s.touchUs = e.timeStamp.inMicroseconds;
+    s.touchUs = e?.timeStamp.inMicroseconds ?? 0;
     _link.pad.copyFrom(s);
-    _link.sendNow(); // send before repainting: the network is the hot path, pixels are not
+    _link
+        .sendNow(); // send before repainting: the network is the hot path, pixels are not
     setState(() {});
+  }
+
+  Widget _menuPanel(BoxConstraints box) {
+    Widget slider(
+      String label,
+      double v,
+      double min,
+      double max,
+      void Function(double) set,
+      String Function(double) show,
+    ) => Row(
+      children: [
+        SizedBox(width: 92, child: Text(label)),
+        Expanded(
+          child: Slider(
+            value: v,
+            min: min,
+            max: max,
+            onChanged: (x) => setState(() => set(x)),
+            onChangeEnd: (_) => _push(),
+          ),
+        ),
+        SizedBox(width: 42, child: Text(show(v), textAlign: TextAlign.end)),
+      ],
+    );
+    return Positioned.fill(
+      child: GestureDetector(
+        onTap: () => _setMenu(false), // tap outside closes
+        child: Container(
+          color: Colors.black54,
+          alignment: Alignment.center,
+          child: GestureDetector(
+            onTap: () {},
+            child: Container(
+              width: 420,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1E2330),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'Settings',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '${widget.host.address}:${widget.port}',
+                        style: const TextStyle(color: Colors.white54),
+                      ),
+                    ],
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('Show stats'),
+                    value: _cfg.showStats,
+                    onChanged: (v) => setState(() => _cfg.showStats = v),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    title: const Text('Haptics'),
+                    value: _cfg.haptics,
+                    onChanged: (v) => setState(() => _cfg.haptics = v),
+                  ),
+                  slider(
+                    'Pad opacity',
+                    _cfg.opacity,
+                    0.3,
+                    1,
+                    (x) => _cfg.opacity = x,
+                    (x) => '${(x * 100).round()}%',
+                  ),
+                  slider(
+                    'Stick size',
+                    _cfg.stickSize,
+                    0.6,
+                    1.4,
+                    (x) => _cfg.stickSize = x,
+                    (x) => '${(x * 100).round()}%',
+                  ),
+                  slider(
+                    'Dead zone',
+                    _cfg.deadzone,
+                    0,
+                    0.4,
+                    (x) => _cfg.deadzone = x,
+                    (x) => '${(x * 100).round()}%',
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _setMenu(false),
+                          child: const Text('Resume'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.red.shade700,
+                          ),
+                          onPressed: () {
+                            _cfg.save();
+                            Navigator.of(context).pop();
+                          },
+                          child: const Text('Disconnect'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        backgroundColor: Colors.transparent,
-        body: LayoutBuilder(builder: (context, box) {
-          _layout = Layout(box.biggest);
-          return Stack(children: [
+    backgroundColor: Colors.transparent,
+    body: LayoutBuilder(
+      builder: (context, box) {
+        _layout = Layout(box.biggest, _cfg.stickSize);
+        return Stack(
+          children: [
             Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: _down,
               onPointerMove: _move,
               onPointerUp: _up,
               onPointerCancel: _up,
-              child: CustomPaint(size: box.biggest, painter: _PadPainter(_layout!, _touches.values.toList())),
-            ),
-            Positioned(
-              top: 0.24 * box.maxHeight,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                child: Text(_stats.isEmpty ? _videoStats : '$_stats\n$_videoStats',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 11, color: Colors.white54, fontFeatures: [FontFeature.tabularFigures()])),
+              child: CustomPaint(
+                size: box.biggest,
+                painter: _PadPainter(
+                  _layout!,
+                  _touches.values.toList(),
+                  _cfg.opacity,
+                ),
               ),
             ),
+            if (_cfg.showStats)
+              Positioned(
+                top: 0.24 * box.maxHeight,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Text(
+                    _stats.isEmpty ? _videoStats : '$_stats\n$_videoStats',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Colors.white54,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
             Positioned(
               top: 4,
               left: box.maxWidth / 2 - 20,
               child: IconButton(
-                icon: const Icon(Icons.settings, color: Colors.white38, size: 20),
-                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.tune, color: Colors.white54, size: 22),
+                onPressed: () => _setMenu(true),
               ),
             ),
-          ]);
-        }),
-      );
+            if (_menu) _menuPanel(box),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 class _PadPainter extends CustomPainter {
-  _PadPainter(this.l, this.touches);
+  _PadPainter(this.l, this.touches, this.opacity);
   final Layout l;
   final List<_Touch> touches;
+  final double opacity;
+
+  static const _face = {
+    'A': Color(0xFF4CAF50),
+    'B': Color(0xFFE53935),
+    'X': Color(0xFF1E88E5),
+    'Y': Color(0xFFFFB300),
+  };
 
   @override
   void paint(Canvas c, Size s) {
     final pressed = {for (final t in touches) t.btn};
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = Colors.white30;
-    final fill = Paint()..color = Colors.white38;
-    final zone = Paint()..color = Colors.white.withValues(alpha: 0.03);
-    c.drawRRect(RRect.fromRectAndRadius(l.leftZone, const Radius.circular(24)), zone);
-    c.drawRRect(RRect.fromRectAndRadius(l.rightZone, const Radius.circular(24)), zone);
+    Color a(Color x, double k) =>
+        x.withValues(alpha: (k * opacity).clamp(0, 1));
+    final zone = Paint()..color = a(Colors.white, 0.04);
+    c.drawRRect(
+      RRect.fromRectAndRadius(l.leftZone, const Radius.circular(24)),
+      zone,
+    );
+    c.drawRRect(
+      RRect.fromRectAndRadius(l.rightZone, const Radius.circular(24)),
+      zone,
+    );
 
     for (final b in l.buttons) {
-      c.drawCircle(b.c, b.r, pressed.contains(b) ? fill : line);
+      final down = pressed.contains(b);
+      final base = _face[b.label] ?? Colors.white;
+      final r = down ? b.r * 0.94 : b.r; // slight shrink while held
+      c.drawCircle(b.c, r, Paint()..color = a(base, down ? 0.55 : 0.16));
+      c.drawCircle(
+        b.c,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = down ? 3 : 2
+          ..color = a(base, down ? 1.0 : 0.6),
+      );
       final tp = TextPainter(
-        text: TextSpan(text: b.label, style: TextStyle(color: Colors.white70, fontSize: b.r * 0.7)),
+        text: TextSpan(
+          text: b.label,
+          style: TextStyle(
+            color: a(Colors.white, down ? 1.0 : 0.8),
+            fontSize: b.r * 0.7,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(c, b.c - Offset(tp.width / 2, tp.height / 2));
     }
 
     for (final t in touches.where((t) => t.stick != null)) {
-      c.drawCircle(t.origin, l.stickR, line);
+      c.drawCircle(t.origin, l.stickR, Paint()..color = a(Colors.white, 0.07));
+      c.drawCircle(
+        t.origin,
+        l.stickR,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = a(Colors.white, 0.4),
+      );
       var v = t.pos - t.origin;
       v = v.distance > l.stickR ? v / v.distance * l.stickR : v;
-      c.drawCircle(t.origin + v, l.stickR * 0.4, fill);
+      final thumb = t.origin + v, tr = l.stickR * 0.4;
+      c.drawCircle(
+        thumb,
+        tr,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [a(Colors.white, 0.75), a(Colors.white, 0.35)],
+          ).createShader(Rect.fromCircle(center: thumb, radius: tr)),
+      );
     }
   }
 
   @override
   bool shouldRepaint(_PadPainter old) => true;
 }
-

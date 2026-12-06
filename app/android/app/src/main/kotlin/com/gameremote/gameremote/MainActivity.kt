@@ -67,6 +67,14 @@ class MainActivity : FlutterActivity() {
                     startVideo()
                     result.success(null)
                 }
+                "settings" -> {
+                    input?.let {
+                        call.argument<Double>("deadzone")?.let { v -> it.deadzone = v.toFloat() }
+                        call.argument<Double>("stickScale")?.let { v -> it.stickScale = v.toFloat() }
+                        call.argument<Boolean>("enabled")?.let { v -> it.enabled = v }
+                    }
+                    result.success(null)
+                }
                 "stop" -> { videoHost = null; stopVideo(); input?.stop(); input = null; result.success(null) }
                 "stats" -> {
                     val now = SystemClock.elapsedRealtime()
