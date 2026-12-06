@@ -344,6 +344,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => s.showStats = v,
               ),
               _switch(
+                'Show player light',
+                'Four dots, top right: which player the PC sees your pad as',
+                s.showLed,
+                (v) => s.showLed = v,
+              ),
+              _switch(
                 'Show frame rate',
                 'Just the fps, in the top left corner',
                 s.showFps,

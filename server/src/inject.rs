@@ -12,7 +12,7 @@ pub use keyboard_mouse::*;
 #[cfg(windows)]
 mod windows_impl {
     use super::Pad;
-    use std::sync::{atomic::{AtomicU16, Ordering}, Arc};
+    use std::sync::{atomic::{AtomicU16, AtomicU8, Ordering}, Arc};
     use std::time::{Duration, Instant};
     use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
@@ -22,6 +22,7 @@ mod windows_impl {
         target: Xbox360Wired<Client>,
         last: Option<Pad>,
         rumble: Arc<AtomicU16>, // (large motor << 8) | small motor, as the game last asked
+        led: Arc<AtomicU8>, // player slot 0..3 the system gave the pad, 255 = not known yet
         plugged: bool,
         on_demand: bool, // GR_PAD_ON_DEMAND=1: the pad appears when the phone sends input and goes away when it stops, like a real pad
         last_input: Instant,
@@ -32,7 +33,7 @@ mod windows_impl {
             let client = Client::connect().map_err(|e| format!("ViGEmBus not reachable ({e:?}); install the ViGEmBus driver"))?;
             let target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
             let on_demand = std::env::var("GR_PAD_ON_DEMAND").is_ok_and(|v| v == "1");
-            let mut me = Self { target, last: None, rumble: Arc::new(AtomicU16::new(0)), plugged: false, on_demand, last_input: Instant::now() };
+            let mut me = Self { target, last: None, rumble: Arc::new(AtomicU16::new(0)), led: Arc::new(AtomicU8::new(255)), plugged: false, on_demand, last_input: Instant::now() };
             if !on_demand {
                 me.plug()?; // default: the pad is there from the start, so games that only look for controllers at launch find it
             }
@@ -43,9 +44,13 @@ mod windows_impl {
             self.target.plugin().map_err(|e| format!("{e:?}"))?;
             self.target.wait_ready().map_err(|e| format!("{e:?}"))?;
             self.rumble.store(0, Ordering::Relaxed);
-            let r = self.rumble.clone();
+            self.led.store(255, Ordering::Relaxed);
+            let (r, led) = (self.rumble.clone(), self.led.clone());
             if let Ok(n) = self.target.request_notification() {
-                n.spawn_thread(move |_, d| r.store((d.large_motor as u16) << 8 | d.small_motor as u16, Ordering::Relaxed));
+                n.spawn_thread(move |_, d| {
+                    r.store((d.large_motor as u16) << 8 | d.small_motor as u16, Ordering::Relaxed);
+                    led.store(d.led_number, Ordering::Relaxed);
+                });
             }
             self.plugged = true;
             Ok(())
@@ -58,6 +63,7 @@ mod windows_impl {
                 self.plugged = false;
                 self.last = None;
                 self.rumble.store(0, Ordering::Relaxed);
+                self.led.store(255, Ordering::Relaxed);
                 println!("virtual pad unplugged (phone idle for 10 s)");
             }
         }
@@ -65,6 +71,11 @@ mod windows_impl {
         /// What the game currently asks the pad's motors to do: (large << 8) | small.
         pub fn rumble(&self) -> u16 {
             self.rumble.load(Ordering::Relaxed)
+        }
+
+        /// Player slot (0..3) of the virtual pad, 255 if not known (always 255 off Windows).
+        pub fn led(&self) -> u8 {
+            self.led.load(Ordering::Relaxed)
         }
 
         pub fn apply(&mut self, pad: &Pad, _dt: f32) {
@@ -168,6 +179,10 @@ mod keyboard_mouse {
 
         pub fn rumble(&self) -> u16 {
             0
+        }
+
+        pub fn led(&self) -> u8 {
+            255
         }
 
         pub fn idle(&mut self) {}

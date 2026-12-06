@@ -72,6 +72,7 @@ class MainActivity : FlutterActivity() {
                     startVideo()
                     result.success(null)
                 }
+                "led" -> result.success(input?.led ?: -1)
                 "haptic" -> {
                     // Not USAGE_TOUCH (the default for EFFECT_CLICK): Android drops those when the system's "touch feedback" is off.
                     buzz(call.argument<Int>("ms") ?: 40, call.argument<Int>("amp") ?: 255) // a linear motor needs ~40 ms to be felt; 18 ms at 78% played but was not

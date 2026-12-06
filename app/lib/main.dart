@@ -587,6 +587,7 @@ class _ControllerPageState extends State<ControllerPage> {
   bool _edit =
       false; // layout editor: touches move the controls instead of playing them
   String? _sel; // group being edited
+  int _led = -1; // player slot of the host's virtual pad, -1 = unknown
   Settings get _cfg => widget.settings;
 
   @override
@@ -603,8 +604,12 @@ class _ControllerPageState extends State<ControllerPage> {
         .then((_) => _push());
     _statsTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       final v = await _video.invokeMethod<String>('stats') ?? '';
+      final led = _kotlinInput
+          ? (await _video.invokeMethod<int>('led') ?? -1)
+          : -1;
       if (!mounted) return;
       setState(() {
+        _led = led;
         _stats = _kotlinInput
             ? ''
             : _link
@@ -868,6 +873,12 @@ class _ControllerPageState extends State<ControllerPage> {
                           ),
                           SwitchListTile(
                             dense: true,
+                            title: const Text('Show player light'),
+                            value: _cfg.showLed,
+                            onChanged: (v) => setState(() => _cfg.showLed = v),
+                          ),
+                          SwitchListTile(
+                            dense: true,
                             title: const Text('Show frame rate'),
                             value: _cfg.showFps,
                             onChanged: (v) => setState(() => _cfg.showFps = v),
@@ -986,6 +997,29 @@ class _ControllerPageState extends State<ControllerPage> {
               ),
             ),
             if (_edit) _editor(box),
+            if (_cfg.showLed && _led >= 0 && _led < 4)
+              Positioned(
+                top: 9,
+                right: 12,
+                child: IgnorePointer(
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < 4; i++)
+                        Container(
+                          width: 9,
+                          height: 9,
+                          margin: const EdgeInsets.only(left: 5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i == _led
+                                ? Colors.lightGreenAccent
+                                : Colors.white24,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             if (_cfg.showFps)
               Positioned(
                 top: 6,

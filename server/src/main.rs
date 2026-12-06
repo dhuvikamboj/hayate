@@ -48,6 +48,7 @@ pub const TYPE_ACK: u8 = 9;
 pub const TYPE_RESOLUTION: u8 = 18;
 /// host -> phone: [19, 1, large motor, small motor] (0..255 each); sent on change and repeated every 500 ms while on.
 pub const TYPE_RUMBLE: u8 = 19;
+pub const TYPE_LED: u8 = 20; // host -> phone [20, 1, slot 0..3]: the virtual pad's player number
 pub const TYPE_AUDIO: u8 = 10;
 const TYPE_DISCOVER: u8 = 11;
 const TYPE_HOST: u8 = 12;
@@ -233,6 +234,7 @@ fn main() {
     let mut stats = Stats::default();
     let mut stats_since = Instant::now();
     let mut rumble_sent: (u16, Instant) = (0, Instant::now());
+    let mut led_sent: (u8, Instant) = (255, Instant::now());
 
     loop {
         if let Ok((n, from)) = sock.recv_from(&mut buf) {
@@ -313,6 +315,11 @@ fn main() {
                 if r != rumble_sent.0 || (r != 0 && rumble_sent.1.elapsed() >= Duration::from_millis(500)) {
                     let _ = auth::send_to(&sock, &[TYPE_RUMBLE, 1, (r >> 8) as u8, r as u8], from);
                     rumble_sent = (r, Instant::now());
+                }
+                let led = inj.led();
+                if led != 255 && (led != led_sent.0 || led_sent.1.elapsed() >= Duration::from_secs(1)) {
+                    let _ = auth::send_to(&sock, &[TYPE_LED, 1, led], from);
+                    led_sent = (led, Instant::now());
                 }
             }
         }

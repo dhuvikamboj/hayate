@@ -40,6 +40,7 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     @Volatile var rumbleOn = true // Settings: Game rumble
     @Volatile var rumbleScale = 1f // Settings: Rumble strength, 0.1..1
     @Volatile var onRumble: ((Int, Int) -> Unit)? = null // large, small motor 0..255 each, after the strength setting (host type 19)
+    @Volatile var led = -1 // player slot 0..3 of the host's virtual pad (host type 20), -1 = not known
     @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
 
     // Gyro aiming adds to the right stick. mode 0 off, 1 always, 2 only while LT is held. sens 1 = full stick at 120 deg/s.
@@ -231,6 +232,7 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
                 }
                 continue
             }
+            if (n == 3 && plain[0].toInt() == 20) { led = plain[2].toInt() and 0xff; continue } // LED [20, 1, slot]
             if (n != 28 || plain[0].toInt() != 2) continue
             val b = ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN)
             synchronized(lock) { rtts += nowUs() - b.getLong(8); injectNs = b.getInt(24).toLong() and 0xffffffffL }

@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// User settings, persisted. Read once at start; the in-game menu edits and saves them.
 class Settings {
   bool showStats = true;
+  bool showLed =
+      true; // the pad's player light (which of four it is), top right
   bool showFps = false; // just the frame rate, top left
   bool haptics = true;
   bool rumble = true;
@@ -42,6 +44,7 @@ class Settings {
     return Settings()
       ..showStats = p.getBool('showStats') ?? true
       ..showFps = p.getBool('showFps') ?? false
+      ..showLed = p.getBool('showLed') ?? true
       ..haptics = p.getBool('haptics') ?? true
       ..rumble = p.getBool('rumble') ?? true
       ..rumbleStrength = p.getInt('rumbleStrength') ?? 100
@@ -78,6 +81,7 @@ class Settings {
     final p = await SharedPreferences.getInstance();
     await p.setBool('showStats', showStats);
     await p.setBool('showFps', showFps);
+    await p.setBool('showLed', showLed);
     await p.setBool('haptics', haptics);
     await p.setBool('rumble', rumble);
     await p.setInt('rumbleStrength', rumbleStrength);
@@ -112,6 +116,7 @@ class Settings {
     final d = Settings();
     showStats = d.showStats;
     showFps = d.showFps;
+    showLed = d.showLed;
     haptics = d.haptics;
     rumble = d.rumble;
     rumbleStrength = d.rumbleStrength;
