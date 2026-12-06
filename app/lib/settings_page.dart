@@ -141,7 +141,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               _switch(
                 'Game audio',
-                'Off saves a little bandwidth and CPU',
+                'Off skips playing the sound (saves phone CPU)',
                 s.audio,
                 (v) => s.audio = v,
               ),

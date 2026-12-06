@@ -14,6 +14,7 @@ class Settings {
   int minMbps = 1; // floor
   bool adaptive = true; // off: always ask for maxMbps
   bool audio = true;
+  bool video = true; // off: controller only, no picture
   bool keepAwake = true;
   Map<String, String> pins = {}; // "ip:port" -> PIN
   List<String> hosts = []; // most recent first, "ip[:port]"
@@ -32,6 +33,7 @@ class Settings {
       ..minMbps = p.getInt('minMbps') ?? 1
       ..adaptive = p.getBool('adaptive') ?? true
       ..audio = p.getBool('audio') ?? true
+      ..video = p.getBool('video') ?? true
       ..keepAwake = p.getBool('keepAwake') ?? true
       ..pins = {
         for (final e in p.getStringList('pins') ?? <String>[])
@@ -55,6 +57,7 @@ class Settings {
     await p.setInt('minMbps', minMbps);
     await p.setBool('adaptive', adaptive);
     await p.setBool('audio', audio);
+    await p.setBool('video', video);
     await p.setBool('keepAwake', keepAwake);
     await p.setStringList('hosts', hosts);
     await p.setStringList('pins', [
@@ -76,6 +79,7 @@ class Settings {
     minMbps = d.minMbps;
     adaptive = d.adaptive;
     audio = d.audio;
+    video = d.video;
     keepAwake = d.keepAwake;
   }
 

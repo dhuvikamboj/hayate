@@ -405,6 +405,7 @@ class _ControllerPageState extends State<ControllerPage> {
     'minKbps': _cfg.minMbps * 1000,
     'adaptive': _cfg.adaptive,
     'audio': _cfg.audio,
+    'video': _cfg.video,
     'keepAwake': _cfg.keepAwake,
   });
 
@@ -436,7 +437,10 @@ class _ControllerPageState extends State<ControllerPage> {
       return;
     }
     _update(e);
-    if (b != null && _cfg.haptics) _video.invokeMethod('haptic'); // real vibrator: selectionClick is silent when the system's touch vibration is off
+    if (b != null && _cfg.haptics)
+      _video.invokeMethod(
+        'haptic',
+      ); // real vibrator: selectionClick is silent when the system's touch vibration is off
   }
 
   void _move(PointerMoveEvent e) {
@@ -584,6 +588,33 @@ class _ControllerPageState extends State<ControllerPage> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          SwitchListTile(
+                            dense: true,
+                            title: const Text('Video'),
+                            value: _cfg.video,
+                            onChanged: (v) {
+                              setState(() => _cfg.video = v);
+                              _push();
+                            },
+                          ),
+                          SwitchListTile(
+                            dense: true,
+                            title: const Text('Audio'),
+                            value: _cfg.audio,
+                            onChanged: (v) {
+                              setState(() => _cfg.audio = v);
+                              _push();
+                            },
+                          ),
+                          SwitchListTile(
+                            dense: true,
+                            title: const Text('Adaptive bitrate'),
+                            value: _cfg.adaptive,
+                            onChanged: (v) {
+                              setState(() => _cfg.adaptive = v);
+                              _push();
+                            },
+                          ),
                           SwitchListTile(
                             dense: true,
                             title: const Text('Show stats'),

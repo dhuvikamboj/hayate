@@ -68,10 +68,12 @@ class VideoReceiver(
     private var newestId = 0 // newest frame any packet arrived for: older frames' holes are lost, not late
     private val rate = RateControl()
     @Volatile private var audioOn = true
+    @Volatile private var videoOn = true // off: controller only; video packets are dropped unread and the host is asked for its lowest bitrate
 
-    fun configure(maxKbps: Int, minKbps: Int, adaptive: Boolean, audio: Boolean) {
-        rate.configure(maxKbps, minKbps, adaptive)
+    fun configure(maxKbps: Int, minKbps: Int, adaptive: Boolean, audio: Boolean, video: Boolean) {
+        if (video) rate.configure(maxKbps, minKbps, adaptive) else rate.configure(500, 500, false)
         audioOn = audio
+        videoOn = video
     }
     private val audio = AudioPlayer()
     private var lastRateSentUs = 0L
@@ -138,7 +140,7 @@ class VideoReceiver(
                 val b = ByteBuffer.wrap(plain, 0, n).order(ByteOrder.LITTLE_ENDIAN)
                 when (plain[0].toInt()) {
                     6 -> if (n == 24) onPong(b, recv)
-                    3 -> if (n > 48) onVideo(b, n, recv)
+                    3 -> if (videoOn && n > 48) onVideo(b, n, recv)
                     10 -> if (audioOn && n > 24) audio.onPacket(b, n, recv, offsetUs)
                 }
             }
@@ -239,7 +241,7 @@ class VideoReceiver(
         }
         // On a congested link packets are late, not lost: every timer leaves room for the queue.
         val q = rate.queueUs
-        if (needKey) requestKey(now) // rate-limited inside
+        if (needKey && videoOn) requestKey(now) // rate-limited inside
         if (haveFed && !needKey) {
             // The next frame in order never showed up but later ones did: it was lost whole.
             if (partial[lastFed + 1] == null && partial.keys.any { it - lastFed > 1 }) partial[lastFed + 1] = Frame(lastFed + 1, now)
