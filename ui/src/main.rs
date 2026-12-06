@@ -28,7 +28,8 @@ struct Ui {
     focus: Vec<FocusHandle>,
     show_settings: bool,
     show_log: bool,
-    qr: Option<String>, // what the QR shows while it is open; "" = this computer's address is unknown
+    show_qr: bool, // on by default: the QR is the easiest way to pair
+    qr_cache: (String, String), // (inputs, payload): rebuilt only when the code, port or adapter changes; payload "" = address unknown
 }
 
 // Saved under these names; the labels shown are in `LABELS`.
@@ -56,6 +57,19 @@ impl Ui {
                 self.flags[i] = v != "0";
             }
         }
+    }
+
+    fn qr_payload(&mut self, auth: &str) -> String {
+        let key = format!("{auth}|{}|{}", self.f[0], self.f[1]);
+        if self.qr_cache.0 != key {
+            let port = if self.f[0].is_empty() { "7777".to_string() } else { self.f[0].clone() };
+            let payload = match lan_ip(&self.f[1]) {
+                Some(ip) => format!("gameremote://pair?h={ip}:{port}&c={}", if auth.contains("OFF") { String::new() } else { code_summary(auth) }),
+                None => String::new(),
+            };
+            self.qr_cache = (key, payload);
+        }
+        self.qr_cache.1.clone()
     }
 
     fn preset(&mut self, w: &str, fps: &str, mbps: &str) {
@@ -229,8 +243,9 @@ impl Render for Ui {
         let handles = self.focus.clone();
         let flags = self.flags;
         let (show_settings, show_log) = (self.show_settings, self.show_log);
-        let qr_open = self.qr.is_some();
-        let qr = self.qr.clone().map(|payload| {
+        let qr_open = self.show_qr;
+        let payload = (self.show_qr && running && !auth.is_empty()).then(|| self.qr_payload(&auth));
+        let qr = payload.map(|payload| {
             let body: gpui::AnyElement = if payload.is_empty() {
                 div().text_sm().child("Could not find this computer's network address. Type it into Settings > Network address.").into_any_element()
             } else {
@@ -305,18 +320,8 @@ impl Render for Ui {
             .child(div().flex().gap_2()
                 .child(button(if show_settings { "Hide settings" } else { "Settings" }, 0x3a4152)
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_settings = !this.show_settings; cx.notify(); })))
-                .child(button(if qr_open { "Hide QR" } else { "Pair with QR" }, 0x2d7ff9)
-                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        this.qr = if this.qr.is_some() { None } else {
-                            let auth = this.shared.lock().unwrap().auth.clone();
-                            let port = if this.f[0].is_empty() { "7777".to_string() } else { this.f[0].clone() };
-                            Some(match lan_ip(&this.f[1]) {
-                                Some(ip) => format!("gameremote://pair?h={ip}:{port}&c={}", if auth.contains("OFF") { String::new() } else { code_summary(&auth) }),
-                                None => String::new(),
-                            })
-                        };
-                        cx.notify();
-                    })))
+                .child(button(if qr_open { "Hide QR" } else { "Show QR" }, 0x2d7ff9)
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_qr = !this.show_qr; cx.notify(); })))
                 .child(button(if show_log { "Hide log" } else { "Show log" }, 0x3a4152)
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_log = !this.show_log; cx.notify(); }))))
             .children(qr)
@@ -331,7 +336,7 @@ fn main() {
         let port = std::env::args().nth(1).unwrap_or_default();
         let bind = std::env::var("GR_BIND").unwrap_or_default();
         let win = cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, |_, cx| {
-            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false, qr: None }; u.load(); u.start(); u })
+            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false, show_qr: true, qr_cache: Default::default() }; u.load(); u.start(); u })
         }).unwrap();
         // repaint 4x/s; the reader threads only touch the shared state
         cx.spawn(async move |cx| loop {
