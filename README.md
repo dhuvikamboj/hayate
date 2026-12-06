@@ -117,4 +117,5 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
    - Kotlin path (InputLink.kt: hit-test + UDP send on the UI thread from dispatchTouchEvent, before Flutter sees
      the touch; Flutter only draws; `--dart-define=FLUTTER_INPUT=true` for the old path): touch→send p50 0.9–1.6 ms,
      p99 1.6–4.3 ms (event time now in ns) vs 2.4–3.2 / 3.4–11.6 ms. Its layout copies Flutter's Layout formulas:
-     keep them in sync. Echo/RTT stats work too (a connected UDP socket throws after ICMP errors: don't quit on them)
+     keep them in sync (checked: adb-tapped all 14 buttons at their Flutter centres, each gives the right XInput
+     mask / trigger; a one-radius drag gives ±32750 on both sticks). Echo/RTT stats work too (a connected UDP socket throws after ICMP errors: don't quit on them)

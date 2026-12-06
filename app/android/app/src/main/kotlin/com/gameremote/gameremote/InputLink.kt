@@ -163,6 +163,6 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
         val line = "RTT p50 ${pct(.5)}  p99 ${pct(.99)}  max ${pct(1.0)} ms   loss ${"%.1f".format(loss.coerceIn(0.0, 100.0))}%   " +
             "${sent * 2} pkt/s   inject ${injectNs / 1000} µs   touch→send p50/p99 $touch ms (kotlin)"
         rtts.clear(); sent = 0; touchToSend.clear()
-        line
+        line + "\npad 0x%04x lt $lt rt $rt  L $lx,$ly  R $rx,$ry".format(buttons)
     }
 }
