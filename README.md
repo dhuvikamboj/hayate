@@ -123,7 +123,7 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. A PC with several
      pad 18 / drop >40 ms → 43–46 ms, ~5 underruns/s, drops mostly 0. Kept 18/40
    - AWDL (`sudo ifconfig awdl0 down`) matters for audio too: with it active, ~90 ms WiFi stalls give 25–33 dropped
      packets/s, hundreds of underruns and clacking; off, it is clean. macOS brings it back now and then: re-run it
-   - Windows WASAPI delivers ~10 ms buffers (two 5 ms packets at once): with the 18 ms cushion (≈16 ms of it Android's output pipeline) occasional crackle. The host now puts its delivery granularity in AUDIO header byte 3 (Windows 10, Mac 0) and the phone widens target/cap by it (28/50 ms for Windows, Mac unchanged)
+   - Windows WASAPI delivers ~10 ms buffers (two 5 ms packets at once): with the 18 ms cushion (≈16 ms of it Android's output pipeline) occasional crackle. The host now puts its delivery granularity in AUDIO header byte 3 (Windows 10, Mac 0) and the phone widens target/cap by it (28/50 ms for Windows, Mac unchanged). Measured on the second adapter: crackle gone by ear; phone underruns stay at the 4 from startup (was +4/s), queued p50/p99 43.3/48.8 ms, lost 0, dropped 0, capture→played p50 ~35 ms (≈10 ms more delay than before, the price of the cushion)
    - remaining gaps clicked (waveform jumps); a ~2 ms fade-in on the packet after any gap (underrun, drop, loss)
      made them inaudible: sounds clean at ~44 ms capture→played
 6. 🔶 Touch path (Flutter vs Kotlin). Measured split, 8 samples while touching:
