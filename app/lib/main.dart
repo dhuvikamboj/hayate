@@ -245,16 +245,16 @@ class Layout {
       Btn('A', 0x1000, abxy + Offset(0, d), br),
       Btn('X', 0x4000, abxy + Offset(-d, 0), br),
       Btn('B', 0x2000, abxy + Offset(d, 0), br),
-      Btn('▲', 0x0001, dpad + Offset(0, -dd), dr),
-      Btn('▼', 0x0002, dpad + Offset(0, dd), dr),
-      Btn('◀', 0x0004, dpad + Offset(-dd, 0), dr),
-      Btn('▶', 0x0008, dpad + Offset(dd, 0), dr),
+      Btn('UP', 0x0001, dpad + Offset(0, -dd), dr),
+      Btn('DOWN', 0x0002, dpad + Offset(0, dd), dr),
+      Btn('LEFT', 0x0004, dpad + Offset(-dd, 0), dr),
+      Btn('RIGHT', 0x0008, dpad + Offset(dd, 0), dr),
       Btn('LT', ltBit, Offset(0.12 * h, top), sr),
       Btn('LB', 0x0100, Offset(0.36 * h, top), sr),
       Btn('RB', 0x0200, Offset(w - 0.36 * h, top), sr),
       Btn('RT', rtBit, Offset(w - 0.12 * h, top), sr),
-      Btn('⧉', 0x0020, Offset(w / 2 - 0.14 * h, top), 0.06 * h), // Back
-      Btn('☰', 0x0010, Offset(w / 2 + 0.14 * h, top), 0.06 * h), // Start
+      Btn('BACK', 0x0020, Offset(w / 2 - 0.14 * h, top), 0.06 * h), // Back
+      Btn('START', 0x0010, Offset(w / 2 + 0.14 * h, top), 0.06 * h), // Start
     ];
     leftZone = Rect.fromLTRB(0, 0.25 * h, 0.30 * w, h);
     rightZone = Rect.fromLTRB(0.48 * w, 0.40 * h, w - 0.52 * h, h);
@@ -697,18 +697,79 @@ class _PadPainter extends CustomPainter {
           ..strokeWidth = down ? 3 : 2
           ..color = a(base, down ? 1.0 : 0.6),
       );
-      final tp = TextPainter(
-        text: TextSpan(
-          text: b.label,
-          style: TextStyle(
-            color: a(Colors.white, down ? 1.0 : 0.8),
-            fontSize: b.r * 0.7,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(c, b.c - Offset(tp.width / 2, tp.height / 2));
+      final ink = a(Colors.white, down ? 1.0 : 0.8);
+      final k = b.r * 0.45;
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = b.r * 0.12
+        ..strokeJoin = StrokeJoin.round
+        ..color = ink;
+      switch (b.label) {
+        case 'UP' ||
+            'DOWN' ||
+            'LEFT' ||
+            'RIGHT': // drawn arrow head, not a glyph
+          final d = switch (b.label) {
+            'UP' => const Offset(0, -1),
+            'DOWN' => const Offset(0, 1),
+            'LEFT' => const Offset(-1, 0),
+            _ => const Offset(1, 0),
+          };
+          final n = Offset(-d.dy, d.dx);
+          c.drawPath(
+            Path()
+              ..moveTo(b.c.dx + d.dx * k, b.c.dy + d.dy * k)
+              ..lineTo(
+                b.c.dx - d.dx * k * 0.6 + n.dx * k,
+                b.c.dy - d.dy * k * 0.6 + n.dy * k,
+              )
+              ..lineTo(
+                b.c.dx - d.dx * k * 0.6 - n.dx * k,
+                b.c.dy - d.dy * k * 0.6 - n.dy * k,
+              )
+              ..close(),
+            Paint()..color = ink,
+          );
+        case 'BACK': // two overlapping squares
+          final q = k * 0.8;
+          c.drawRect(
+            Rect.fromCenter(
+              center: b.c + Offset(-q * 0.25, q * 0.25),
+              width: q * 1.5,
+              height: q * 1.5,
+            ),
+            stroke,
+          );
+          c.drawRect(
+            Rect.fromCenter(
+              center: b.c + Offset(q * 0.25, -q * 0.25),
+              width: q * 1.5,
+              height: q * 1.5,
+            ),
+            stroke,
+          );
+        case 'START': // three bars
+          for (final dy in [-k * 0.55, 0.0, k * 0.55]) {
+            c.drawLine(
+              b.c + Offset(-k * 0.8, dy),
+              b.c + Offset(k * 0.8, dy),
+              stroke..strokeCap = StrokeCap.round,
+            );
+          }
+        default:
+          final tp = TextPainter(
+            text: TextSpan(
+              text: b.label,
+              style: TextStyle(
+                color: ink,
+                fontSize: b.r * 0.7,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(c, b.c - Offset(tp.width / 2, tp.height / 2));
+      }
     }
 
     for (final t in touches.where((t) => t.stick != null)) {
