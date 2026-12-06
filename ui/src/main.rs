@@ -166,6 +166,7 @@ impl Render for Ui {
         let texts = self.f.clone();
         let handles = self.focus.clone();
         let flags = self.flags;
+        let toggles: Vec<gpui::AnyElement> = (0..4).map(|i| toggle(i, flags[i], cx).into_any_element()).collect();
         div().flex().flex_col().gap_3().p_4().size_full().bg(rgb(0x12151d)).text_color(rgb(0xe6e9ef))
             .child(div().flex().items_center().gap_3()
                 .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(if running { 0x3ecf6e } else { 0x6b7280 })))
@@ -180,7 +181,7 @@ impl Render for Ui {
             .child(div().flex().gap_4().items_center()
                 .child(field(FIELDS[2], &texts[2], 2, &handles[2], win, cx)).child(field(FIELDS[3], &texts[3], 3, &handles[3], win, cx)).child(field(FIELDS[4], &texts[4], 4, &handles[4], win, cx)))
             .child(div().text_xs().text_color(rgb(0x8a93a6)).child("Blank = server default (port 7777, all adapters, 1280 wide, 60 fps, 20 Mbps). The phone can ask for another width. Applies on Start; saved."))
-            .child(div().flex().flex_col().gap_1().children((0..4).map(|i| toggle(i, flags[i], cx))))
+            .child(div().flex().flex_col().gap_1().children(toggles))
             .child(div().flex().items_center().gap_3()
                 .child(div().flex_grow().child(card("PAIRING CODE", auth.trim_start_matches("auth: ").to_string())))
                 .child(button("New code", 0x3a4152).on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
