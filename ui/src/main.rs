@@ -24,14 +24,18 @@ struct Ui {
     f: [String; 5], // text fields: port, adapter IP, width, fps, Mbps (blank = server default)
     flags: [bool; 4], // authentication, fast loss recovery, adaptive bitrate, pointer
     focus: Vec<FocusHandle>,
+    show_settings: bool,
+    show_log: bool,
 }
 
+// Saved under these names; the labels shown are in `LABELS`.
 const FIELDS: [&str; 5] = ["Port", "Adapter IP", "Width", "FPS", "Mbps"];
+const LABELS: [&str; 5] = ["Port", "Network address", "Picture width", "Frames per second", "Max quality (Mbps)"];
 const TOGGLES: [(&str, &str); 4] = [
-    ("Authentication", "off = anyone on the network can connect (GR_CODE=off)"),
-    ("Fast loss recovery (LTR)", "off = keyframes only (GR_NO_LTR, GR_WIN_LTR=0)"),
-    ("Adaptive bitrate", "off = ignore the phone's bitrate requests (GR_NO_ABR)"),
-    ("Mouse pointer in stream", "Windows; off = no pointer drawn (GR_NO_POINTER)"),
+    ("Require pairing code", "Keeps other people on your Wi-Fi out"),
+    ("Fast recovery from lost data", "Smoother picture after a Wi-Fi hiccup"),
+    ("Adjust quality automatically", "Lowers quality when the Wi-Fi is busy"),
+    ("Show mouse pointer", "Draw the mouse pointer in the stream"),
 ];
 
 fn conf_path() -> std::path::PathBuf {
@@ -49,6 +53,13 @@ impl Ui {
                 self.flags[i] = v != "0";
             }
         }
+    }
+
+    fn preset(&mut self, w: &str, fps: &str, mbps: &str) {
+        self.f[2] = w.into();
+        self.f[3] = fps.into();
+        self.f[4] = mbps.into();
+        self.save();
     }
 
     fn save(&self) {
@@ -123,7 +134,7 @@ fn field(label: &'static str, text: &str, which: usize, h: &FocusHandle, win: &W
     let focused = h.is_focused(win);
     let h2 = h.clone();
     div().flex().items_center().gap_2()
-        .child(div().text_sm().text_color(rgb(0x8a93a6)).child(label))
+        .child(div().text_sm().text_color(rgb(0x8a93a6)).child(LABELS[which]))
         .child(div().id(label).track_focus(h).w(px(170.)).px_2().py_1().rounded_md().bg(rgb(0x0b0d12)).border_1()
             .border_color(rgb(if focused { 0x2d7ff9 } else { 0x2a3040 })).text_sm().child(format!("{text}{}", if focused { "|" } else { "" }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |_, _, w, _| w.focus(&h2)))
@@ -157,6 +168,28 @@ fn button(label: &'static str, color: u32) -> gpui::Div {
     div().px_4().py_2().rounded_md().bg(rgb(color)).text_color(rgb(0xffffff)).cursor_pointer().child(label)
 }
 
+/// "video 148 fps 47.7 Mbps ..." -> "148 fps, 47.7 Mbps"
+fn video_summary(line: &str) -> String {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    let before = |unit: &str| w.iter().position(|t| *t == unit).and_then(|i| i.checked_sub(1)).map(|i| w[i]);
+    match (before("fps"), before("Mbps")) {
+        (Some(f), Some(m)) => format!("{f} fps, {m} Mbps"),
+        _ => "starting".to_string(),
+    }
+}
+
+/// "auth: pairing code ABCD-... (type it ...)" -> the code; "auth: OFF ..." -> a plain warning.
+fn code_summary(line: &str) -> String {
+    if line.contains("OFF") {
+        return "Off: anyone on your network can connect".to_string();
+    }
+    line.split_whitespace().skip_while(|t| *t != "code").nth(1).unwrap_or("").to_string()
+}
+
+fn chip(label: &'static str) -> gpui::Div {
+    div().px_3().py_1().rounded_md().bg(rgb(0x2a3040)).text_sm().cursor_pointer().child(label)
+}
+
 impl Render for Ui {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.shared.lock().unwrap();
@@ -166,7 +199,47 @@ impl Render for Ui {
         let texts = self.f.clone();
         let handles = self.focus.clone();
         let flags = self.flags;
-        let toggles: Vec<gpui::AnyElement> = (0..4).map(|i| toggle(i, flags[i], cx).into_any_element()).collect();
+        let (show_settings, show_log) = (self.show_settings, self.show_log);
+
+        let status = if !running {
+            "Stopped".to_string()
+        } else if video.is_empty() && input.is_empty() {
+            "Waiting for your phone to connect".to_string()
+        } else if video.is_empty() {
+            "Phone connected, controller only".to_string()
+        } else {
+            format!("Phone connected, streaming {}", video_summary(&video))
+        };
+
+        let settings = show_settings.then(|| {
+            let toggles: Vec<gpui::AnyElement> = (0..4).map(|i| toggle(i, flags[i], cx).into_any_element()).collect();
+            let presets = div().flex().items_center().gap_2()
+                .child(div().text_sm().text_color(rgb(0x8a93a6)).child("Presets"))
+                .child(chip("Weak Wi-Fi").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.preset("960", "60", "8"); cx.notify(); })))
+                .child(chip("Balanced").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.preset("", "", ""); cx.notify(); })))
+                .child(chip("Best quality").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.preset("1920", "60", "30"); cx.notify(); })));
+            div().flex().flex_col().gap_2().p_3().rounded_md().bg(rgb(0x1e2330))
+                .child(presets)
+                .child(div().flex().flex_wrap().gap_4()
+                    .child(field(FIELDS[2], &texts[2], 2, &handles[2], win, cx))
+                    .child(field(FIELDS[3], &texts[3], 3, &handles[3], win, cx))
+                    .child(field(FIELDS[4], &texts[4], 4, &handles[4], win, cx)))
+                .child(div().text_xs().text_color(rgb(0x8a93a6)).child("Blank = automatic. A bigger picture or higher quality needs better Wi-Fi."))
+                .children(toggles)
+                .child(div().flex().flex_wrap().gap_4()
+                    .child(field(FIELDS[0], &texts[0], 0, &handles[0], win, cx))
+                    .child(field(FIELDS[1], &texts[1], 1, &handles[1], win, cx)))
+                .child(div().text_xs().text_color(rgb(0x8a93a6)).child("Leave the network address blank unless this computer is on several networks (for example Wi-Fi and Ethernet). Changes apply the next time you press Start."))
+        });
+
+        let details = show_log.then(|| {
+            div().flex().flex_col().gap_2().flex_grow()
+                .child(card("Controller", input))
+                .child(card("Video", video))
+                .child(div().flex().flex_col().p_3().rounded_md().bg(rgb(0x0b0d12)).text_xs().text_color(rgb(0x9aa4b5)).flex_grow()
+                    .children(log.into_iter().map(|l| div().child(l))))
+        });
+
         div().flex().flex_col().gap_3().p_4().size_full().bg(rgb(0x12151d)).text_color(rgb(0xe6e9ef))
             .child(div().flex().items_center().gap_3()
                 .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(if running { 0x3ecf6e } else { 0x6b7280 })))
@@ -177,33 +250,32 @@ impl Render for Ui {
                         if running { this.stop() } else { this.start() }
                         cx.notify();
                     }))))
-            .child(div().flex().gap_4().child(field(FIELDS[0], &texts[0], 0, &handles[0], win, cx)).child(field(FIELDS[1], &texts[1], 1, &handles[1], win, cx)))
-            .child(div().flex().gap_4().items_center()
-                .child(field(FIELDS[2], &texts[2], 2, &handles[2], win, cx)).child(field(FIELDS[3], &texts[3], 3, &handles[3], win, cx)).child(field(FIELDS[4], &texts[4], 4, &handles[4], win, cx)))
-            .child(div().text_xs().text_color(rgb(0x8a93a6)).child("Blank = server default (port 7777, all adapters, 1280 wide, 60 fps, 20 Mbps). The phone can ask for another width. Applies on Start; saved."))
-            .child(div().flex().flex_col().gap_1().children(toggles))
+            .child(div().text_color(rgb(0xb8c0d0)).child(status))
             .child(div().flex().items_center().gap_3()
-                .child(div().flex_grow().child(card("PAIRING CODE", auth.trim_start_matches("auth: ").to_string())))
+                .child(div().flex_grow().child(card("Pairing code (type it into the app once)", code_summary(&auth))))
                 .child(button("New code", 0x3a4152).on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
                     // the server keeps its code in gameremote.key in its working directory (ours): delete it and restart for a new one
                     let _ = std::fs::remove_file("gameremote.key");
                     if this.child.is_some() { this.stop(); this.start(); }
                     cx.notify();
                 }))))
-            .child(card("INPUT (phone → host)", input))
-            .child(card("VIDEO", video))
-            .child(div().flex().flex_col().p_3().rounded_md().bg(rgb(0x0b0d12)).text_xs().text_color(rgb(0x9aa4b5)).flex_grow()
-                .children(log.into_iter().map(|l| div().child(l))))
+            .child(div().flex().gap_2()
+                .child(button(if show_settings { "Hide settings" } else { "Settings" }, 0x3a4152)
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_settings = !this.show_settings; cx.notify(); })))
+                .child(button(if show_log { "Hide log" } else { "Show log" }, 0x3a4152)
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_log = !this.show_log; cx.notify(); }))))
+            .children(settings)
+            .children(details)
     }
 }
 
 fn main() {
     Application::new().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(820.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(820.), px(600.)), cx);
         let port = std::env::args().nth(1).unwrap_or_default();
         let bind = std::env::var("GR_BIND").unwrap_or_default();
         let win = cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, |_, cx| {
-            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect() }; u.load(); u.start(); u })
+            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false }; u.load(); u.start(); u })
         }).unwrap();
         // repaint 4x/s; the reader threads only touch the shared state
         cx.spawn(async move |cx| loop {
