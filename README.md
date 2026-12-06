@@ -14,6 +14,11 @@
 └──────────────────────┘   (encrypted, UDP)     └──────────────────────────┘
 ```
 
+<p align="center">
+  <img src="docs/img/connect.png" width="48%" alt="Connect screen: host list, pairing code, Scan QR">
+  <img src="docs/img/settings.png" width="48%" alt="Settings: quality presets and sliders">
+</p>
+
 ## Features
 
 - **Controller:** on-screen pad with all Xbox buttons, two sticks, triggers, and optional gyro aim (always, or only while holding LT). The touch path runs in Kotlin, about 1 ms from touch to packet.
