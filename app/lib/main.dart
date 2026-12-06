@@ -868,6 +868,12 @@ class _ControllerPageState extends State<ControllerPage> {
                           ),
                           SwitchListTile(
                             dense: true,
+                            title: const Text('Show frame rate'),
+                            value: _cfg.showFps,
+                            onChanged: (v) => setState(() => _cfg.showFps = v),
+                          ),
+                          SwitchListTile(
+                            dense: true,
                             title: const Text('Show speed info'),
                             value: _cfg.showStats,
                             onChanged: (v) =>
@@ -980,6 +986,22 @@ class _ControllerPageState extends State<ControllerPage> {
               ),
             ),
             if (_edit) _editor(box),
+            if (_cfg.showFps)
+              Positioned(
+                top: 6,
+                left: 10,
+                child: IgnorePointer(
+                  child: Text(
+                    '${RegExp(r'video (\d+) fps').firstMatch(_videoStats)?.group(1) ?? '-'} fps',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white70,
+                      shadows: [Shadow(blurRadius: 3)],
+                    ),
+                  ),
+                ),
+              ),
             if (_cfg.showStats)
               Positioned(
                 top: 0.24 * box.maxHeight,

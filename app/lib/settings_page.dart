@@ -344,6 +344,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => s.showStats = v,
               ),
               _switch(
+                'Show frame rate',
+                'Just the fps, in the top left corner',
+                s.showFps,
+                (v) => s.showFps = v,
+              ),
+              _switch(
                 'Keep screen on',
                 'Stop the phone locking during a game',
                 s.keepAwake,
