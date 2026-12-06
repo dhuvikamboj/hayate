@@ -142,7 +142,8 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
         val buf = ByteArray(64)
         val p = DatagramPacket(buf, buf.size)
         while (running) {
-            try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { break }
+            // A connected UDP socket throws PortUnreachableException after an ICMP error (host not up yet): keep going.
+            try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { if (!running) break else continue }
             if (p.length != 28 || buf[0].toInt() != 2) continue
             val b = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
             synchronized(lock) { rtts += nowUs() - b.getLong(8); injectNs = b.getInt(24).toLong() and 0xffffffffL }
