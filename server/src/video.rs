@@ -414,7 +414,7 @@ impl Link {
 /// instead of dropping. ponytail: crude spin, real pacing comes with Phase 4.
 fn send_retry(sock: &UdpSocket, buf: &[u8], dest: SocketAddr) -> u32 {
     for _ in 0..20 {
-        match sock.send_to(buf, dest) {
+        match crate::auth::send_to(sock, buf, dest) {
             Ok(_) => return 0,
             Err(e) if matches!(e.raw_os_error(), Some(55 | 105 | 10055)) => std::thread::sleep(Duration::from_micros(200)),
             Err(_) => return 1,

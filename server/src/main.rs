@@ -20,7 +20,7 @@
 //!     (sent when a frame can't be repaired)
 //!   NACK (type 7), BITRATE (type 8), ACK (type 9): formats in video.rs
 //!
-//! Authentication (PIN, on by default): see auth.rs. Unauthenticated packets get DENIED (type 17) and are dropped.
+//! Authentication + encryption (pairing code, on by default): see auth.rs. Everything after the handshake is sealed.
 //!
 //! Discovery (UDP port 7778, any interface): phone broadcasts DISCOVER 4 bytes (0 u8 type = 11  1 u8 version), the host
 //!   answers unicast HOST: 0 u8 type = 12  1 u8 version  2 u16 port (the input/video port)  4.. utf8 text
@@ -223,7 +223,7 @@ fn main() {
     let no_ltr = std::env::var("GR_NO_LTR").is_ok_and(|v| v == "1"); // recover with keyframes only (A/B)
     let no_abr = std::env::var("GR_NO_ABR").is_ok_and(|v| v == "1"); // ignore the phone's bitrate requests (A/B)
 
-    let mut auth = auth::Auth::from_env();
+    let secure = auth::SECURE.get_or_init(auth::Secure::from_env);
     let mut buf = [0u8; 1500];
     let mut last_seq: Option<u32> = None;
     let mut last_arrival: Option<Instant> = None;
@@ -235,18 +235,23 @@ fn main() {
             let now = Instant::now();
             let t_host_us = now_us();
             let msg = &buf[..n];
-            match auth.check(msg, from, now) {
-                auth::Check::Allow => {}
-                auth::Check::Reply(r) => {
+            let opened;
+            let msg: &[u8] = match secure.open(msg, from, now) {
+                auth::Open::Same => msg,
+                auth::Open::Msg(v) => {
+                    opened = v;
+                    &opened
+                }
+                auth::Open::Reply(r) => {
                     let _ = sock.send_to(&r, from);
                     continue;
                 }
-                auth::Check::Drop => continue,
-            }
+                auth::Open::Drop => continue,
+            };
             match (msg.first(), &video) {
                 (Some(&TYPE_PING), Some(v)) if n == 16 => {
                     v.set_dest(from);
-                    let _ = sock.send_to(&pong(msg, t_host_us), from);
+                    let _ = auth::send_to(&sock, &pong(msg, t_host_us), from);
                     continue;
                 }
                 (Some(&TYPE_KEYFRAME), Some(v)) => {
@@ -294,7 +299,7 @@ fn main() {
             } else {
                 stats.stale += 1;
             }
-            let _ = sock.send_to(&echo(input.seq, input.t_send_us, t_host_us, inject_ns), from);
+            let _ = auth::send_to(&sock, &echo(input.seq, input.t_send_us, t_host_us, inject_ns), from);
         }
 
         if stats_since.elapsed() >= Duration::from_secs(1) {

@@ -86,7 +86,7 @@ class MainActivity : FlutterActivity() {
                     val window = ((now - lastStatsMs) / 1000.0).coerceAtLeast(0.001)
                     lastStatsMs = now
                     val auths = listOfNotNull(input?.auth?.status, receiver?.auth?.status)
-                    val authLine = auths.firstOrNull { it == "wrong PIN" } ?: auths.firstOrNull { it == "PIN required" }
+                    val authLine = auths.firstOrNull { it == "wrong code" } ?: auths.firstOrNull { it == "code required" }
                     result.success((authLine?.let { "auth: $it\n" } ?: "") + (input?.let { it.takeStats() + "\n" } ?: "") +
                         (receiver?.takeStats(window) ?: "video: off") + "\n" + touchStats())
                 }

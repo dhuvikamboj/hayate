@@ -16,8 +16,7 @@ import kotlin.math.roundToInt
  * Flutter still gets every event and draws the pad from its own copy. Same wire format, heartbeat and stats as
  * lib/link.dart; the layout below MUST match Layout in lib/main.dart (same formulas, logical pixels).
  */
-class InputLink(host: InetAddress, port: Int, private val density: Float, pin: String) {
-    val auth = Auth(pin)
+class InputLink(host: InetAddress, port: Int, private val density: Float, code: String) {
     private class Btn(val mask: Int, val x: Float, val y: Float, val r: Float)
     private class Touch(var btn: Btn?, val stick: Int, val ox: Float, val oy: Float) { var x = ox; var y = oy }
 
@@ -27,6 +26,7 @@ class InputLink(host: InetAddress, port: Int, private val density: Float, pin: S
     }
 
     private val sock = DatagramSocket().apply { connect(host, port); soTimeout = 200 }
+    val auth = Auth(code) { runCatching { sock.send(DatagramPacket(it, it.size)) } }
     private val lock = Object()
     @Volatile private var running = true
     private var seq = (System.currentTimeMillis() and 0x3fffffff).toInt()
@@ -162,18 +162,19 @@ class InputLink(host: InetAddress, port: Int, private val density: Float, pin: S
                 .putShort(lx.toShort()).putShort(ly.toShort()).putShort((rx + gx).coerceIn(-32767, 32767).toShort()).putShort((ry + gy).coerceIn(-32767, 32767).toShort())
                 .put(lt.toByte()).put(rt.toByte()).putShort(0).array()
         }
-        runCatching { sock.send(DatagramPacket(pkt, pkt.size)) }
+        auth.seal(pkt)?.let { runCatching { sock.send(DatagramPacket(it, it.size)) } }
     }
 
     private fun echoLoop() {
-        val buf = ByteArray(64)
+        val buf = ByteArray(96)
+        val plain = ByteArray(96)
         val p = DatagramPacket(buf, buf.size)
         while (running) {
             // A connected UDP socket throws PortUnreachableException after an ICMP error (host not up yet): keep going.
             try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { if (!running) break else continue }
-            if (auth.handle(buf, p.length) { runCatching { sock.send(DatagramPacket(it, it.size)) } }) continue
-            if (p.length != 28 || buf[0].toInt() != 2) continue
-            val b = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
+            val n = auth.open(buf, p.length, plain)
+            if (n != 28 || plain[0].toInt() != 2) continue
+            val b = ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN)
             synchronized(lock) { rtts += nowUs() - b.getLong(8); injectNs = b.getInt(24).toLong() and 0xffffffffL }
         }
     }

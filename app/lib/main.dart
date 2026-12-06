@@ -217,12 +217,13 @@ class _ConnectPageState extends State<ConnectPage> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: _pin,
-                        keyboardType: TextInputType.number,
-                        obscureText: true,
+                        keyboardType: TextInputType
+                            .visiblePassword, // letters + digits, no suggestions
+                        textCapitalization: TextCapitalization.characters,
                         decoration: const InputDecoration(
-                          labelText: 'PIN',
+                          labelText: 'Pairing code',
                           helperText:
-                              'shown by the server at start; blank if it has auth off',
+                              'shown by the server at start (XXXX-XXXX-XXXX-XXXX); blank if auth is off',
                           border: OutlineInputBorder(),
                           prefixIcon: Icon(Icons.lock_outline),
                         ),
@@ -693,9 +694,9 @@ class _ControllerPageState extends State<ControllerPage> {
                                     .split('\n')
                                     .first
                                     .substring(6) ==
-                                'wrong PIN'
-                            ? 'Wrong PIN'
-                            : 'This host needs a PIN',
+                                'wrong code'
+                            ? 'Wrong pairing code'
+                            : 'This host needs a pairing code',
                         style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w600,
@@ -703,7 +704,7 @@ class _ControllerPageState extends State<ControllerPage> {
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Go back and enter the PIN the server printed.',
+                        'Go back and enter the pairing code the server printed.',
                         style: TextStyle(color: Colors.white70),
                       ),
                       const SizedBox(height: 16),

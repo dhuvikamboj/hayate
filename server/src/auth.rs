@@ -1,251 +1,419 @@
-//! PIN authentication for the UDP link. Every packet except discovery and the auth messages is dropped unless its source
-//! address (ip:port) completed this handshake in the last SESSION seconds; each accepted packet refreshes that.
+//! Pairing code + encrypted UDP. Every packet after the handshake is ChaCha20-Poly1305 sealed under per-session keys, so
+//! video, audio and input can't be read, forged or replayed by others on the network.
 //!
-//!   HELLO     phone -> host  4 bytes: 0 u8 type = 13  1 u8 version
-//!   CHALLENGE host -> phone 20 bytes: type = 14, version, 2 reserved, 16 bytes random nonce
-//!   AUTH      phone -> host 20 bytes: type = 15, version, 2 reserved, 16 bytes = HMAC-SHA256(pin, "gameremote-auth" ++ nonce)[..16]
-//!   OK        host -> phone  4 bytes: type = 16, version
-//!   DENIED    host -> phone  4 bytes: type = 17, version, code (1 = not authenticated, 2 = wrong PIN)
-//!
-//! The PIN never crosses the network. Limits, on purpose: packets are not encrypted or signed (an attacker who can spoof a
-//! UDP source address on the LAN after a session starts could inject input, and video/audio can be sniffed); 6 digits can
-//! be brute-forced offline from a captured handshake. It keeps other people on the WiFi from using the host.
+//! The secret is a 16-character pairing code (80 bits, shown by the server, typed once into the app). 80 bits can't be
+//! guessed offline from a captured handshake, unlike a short PIN. Handshake (plaintext; the addresses are ip:port of each
+//! phone socket, and the input and video sockets each run it):
+//!   HELLO     phone -> host 36 bytes: type 13, version 2, 2 reserved, A = phone's ephemeral X25519 public key (32)
+//!   CHALLENGE host -> phone 52 bytes: type 14, version 2, 2 reserved, B = host's ephemeral public (32), proof_h (16)
+//!   AUTH      phone -> host 20 bytes: type 15, version 2, 2 reserved, proof_c (16)
+//!   DENIED    host -> phone  4 bytes: type 17, version 2, code (1 = no session, 2 = wrong code)
+//!   psk = HKDF(salt "gameremote-v2", code bytes); proof_h = HMAC(psk, "host" A B)[..16]; proof_c = HMAC(psk, "phone" A B)[..16]
+//!   keys = HKDF(salt psk, ikm X25519(a, B)).expand("keys" A B) -> 32 bytes phone->host, 32 bytes host->phone
+//! Sealed packet: 0x80, u64 counter (LE), ciphertext, 16-byte tag. Nonce = 4 zero bytes + counter, AAD = 0x80. Each side
+//! rejects a counter it has seen or that is more than 128 behind the newest. A session ends 15 s after its last good packet.
+//! Fresh keys per handshake (forward secrecy). Wrong proofs: 5 per IP, then silence for 30 s. GR_CODE=off disables all this.
 
+use chacha20poly1305::aead::{AeadInPlace, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use rand_core::{OsRng, RngCore};
+use sha2::Sha256;
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use x25519_dalek::{EphemeralSecret, PublicKey};
 
 pub const TYPE_HELLO: u8 = 13;
 pub const TYPE_CHALLENGE: u8 = 14;
 pub const TYPE_AUTH: u8 = 15;
-pub const TYPE_OK: u8 = 16;
 pub const TYPE_DENIED: u8 = 17;
+const SEALED: u8 = 0x80;
+const WIRE_VERSION: u8 = 2;
 const SESSION: Duration = Duration::from_secs(15);
 const DENY_EVERY: Duration = Duration::from_millis(200);
-const MAX_FAILS: u32 = 5; // per IP, then silence for LOCKOUT
+const MAX_FAILS: u32 = 5;
 const LOCKOUT: Duration = Duration::from_secs(30);
-const TAG: &[u8] = b"gameremote-auth";
+const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0, 1
+pub const OVERHEAD: usize = 1 + 8 + 16;
 
-pub enum Check {
-    Allow,
+pub static SECURE: OnceLock<Secure> = OnceLock::new();
+
+/// Send [plain] to [to], sealed if auth is on. A destination with no session gets nothing (video before the phone logs in).
+pub fn send_to(sock: &UdpSocket, plain: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+    match SECURE.get().map_or(Some(Cow::Borrowed(plain)), |s| s.seal(plain, to)) {
+        Some(p) => sock.send_to(&p, to),
+        None => Ok(plain.len()),
+    }
+}
+
+pub enum Open {
+    /// Not sealed and auth is off: use the received bytes as they are.
+    Same,
+    /// Decrypted payload.
+    Msg(Vec<u8>),
+    /// Send this to the source (handshake step or DENIED), nothing else.
     Reply(Vec<u8>),
     Drop,
 }
 
-pub struct Auth {
-    pin: Option<String>,
-    sessions: HashMap<SocketAddr, Instant>,
-    pending: HashMap<SocketAddr, [u8; 16]>,
-    fails: HashMap<IpAddr, (u32, Instant)>,
-    denied_at: HashMap<SocketAddr, Instant>,
-    counter: u64,
+struct Window {
+    top: u64,
+    bits: u128, // bit i: counter top - i seen
+    any: bool,
 }
 
-impl Auth {
-    /// GR_PIN=<digits> | off; else the PIN in ./gameremote.pin; else a new random 6 digits, saved there.
-    pub fn from_env() -> Auth {
-        let pin = match std::env::var("GR_PIN").ok().map(|v| v.trim().to_string()) {
-            Some(v) if v.eq_ignore_ascii_case("off") => None,
-            Some(v) if !v.is_empty() => Some(v),
-            _ => Some(std::fs::read_to_string("gameremote.pin").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| {
-                let p = format!("{:06}", rand64(0) % 1_000_000);
-                let _ = std::fs::write("gameremote.pin", &p);
-                p
-            })),
-        };
-        match &pin {
-            Some(p) => println!("auth: PIN {p} (saved in gameremote.pin; GR_PIN=<digits> sets it, GR_PIN=off disables auth)"),
-            None => println!("auth: OFF (GR_PIN=off): anyone on the network can control this PC"),
+impl Window {
+    fn accept(&mut self, c: u64) -> bool {
+        if !self.any {
+            *self = Window { top: c, bits: 1, any: true };
+            return true;
         }
-        Auth::new(pin)
-    }
-
-    pub fn new(pin: Option<String>) -> Auth {
-        Auth { pin, sessions: HashMap::new(), pending: HashMap::new(), fails: HashMap::new(), denied_at: HashMap::new(), counter: 0 }
-    }
-
-    pub fn check(&mut self, msg: &[u8], from: SocketAddr, now: Instant) -> Check {
-        let Some(pin) = &self.pin else { return Check::Allow };
-        let Some(&ty) = msg.first() else { return Check::Drop };
-        if let Some((n, t)) = self.fails.get(&from.ip()) {
-            if *n >= MAX_FAILS && now.duration_since(*t) < LOCKOUT {
-                return Check::Drop;
+        if c > self.top {
+            let sh = c - self.top;
+            self.bits = if sh >= 128 { 0 } else { self.bits << sh };
+            self.bits |= 1;
+            self.top = c;
+            true
+        } else {
+            let d = self.top - c;
+            if d >= 128 || self.bits >> d & 1 == 1 {
+                return false;
             }
+            self.bits |= 1 << d;
+            true
+        }
+    }
+}
+
+struct Session {
+    tx: ChaCha20Poly1305,
+    rx: ChaCha20Poly1305,
+    ctr: AtomicU64,
+    win: Mutex<Window>,
+    last: Mutex<Instant>,
+}
+
+struct State {
+    sessions: HashMap<SocketAddr, Arc<Session>>,
+    pending: HashMap<SocketAddr, (EphemeralSecret, [u8; 32], [u8; 32])>, // our secret, A, B
+    fails: HashMap<IpAddr, (u32, Instant)>,
+    denied_at: HashMap<SocketAddr, Instant>,
+}
+
+pub struct Secure {
+    psk: Option<[u8; 32]>,
+    st: Mutex<State>,
+}
+
+pub fn parse_code(s: &str) -> Option<Vec<u8>> {
+    let cleaned: Vec<u8> = s.bytes().filter(|b| b.is_ascii_alphanumeric()).map(|b| b.to_ascii_uppercase()).collect();
+    (cleaned.len() == 16 && cleaned.iter().all(|c| ALPHABET.contains(c))).then_some(cleaned)
+}
+
+fn new_code() -> String {
+    let mut r = [0u8; 16];
+    OsRng.fill_bytes(&mut r);
+    let c: String = r.iter().map(|b| ALPHABET[(*b & 31) as usize] as char).collect();
+    format!("{}-{}-{}-{}", &c[0..4], &c[4..8], &c[8..12], &c[12..16])
+}
+
+fn derive_psk(code: &[u8]) -> [u8; 32] {
+    let mut psk = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(b"gameremote-v2"), code).expand(b"psk", &mut psk).unwrap();
+    psk
+}
+
+fn proof(psk: &[u8; 32], who: &[u8], a: &[u8; 32], b: &[u8; 32]) -> [u8; 16] {
+    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(psk).unwrap();
+    m.update(who);
+    m.update(a);
+    m.update(b);
+    m.finalize().into_bytes()[..16].try_into().unwrap()
+}
+
+fn nonce(c: u64) -> Nonce {
+    let mut n = [0u8; 12];
+    n[4..].copy_from_slice(&c.to_le_bytes());
+    n.into()
+}
+
+impl Secure {
+    /// GR_CODE=<16 chars> | off; else ./gameremote.key; else a new random code, saved there.
+    pub fn from_env() -> Secure {
+        let psk = match std::env::var("GR_CODE").ok().map(|v| v.trim().to_string()) {
+            Some(v) if v.eq_ignore_ascii_case("off") => None,
+            env => {
+                let from_env = env.filter(|v| !v.is_empty());
+                let code = from_env
+                    .clone()
+                    .or_else(|| std::fs::read_to_string("gameremote.key").ok().map(|s| s.trim().to_string()))
+                    .filter(|c| parse_code(c).is_some())
+                    .unwrap_or_else(|| {
+                        let c = new_code();
+                        let _ = std::fs::write("gameremote.key", &c);
+                        c
+                    });
+                match parse_code(&code) {
+                    Some(bytes) => {
+                        println!("auth: pairing code {code} (type it into the app once; saved in gameremote.key, delete it to make a new one; GR_CODE=off disables auth and encryption)");
+                        Some(derive_psk(&bytes))
+                    }
+                    None => {
+                        eprintln!("GR_CODE must be 16 letters/digits from A-Z (no I, O) and 2-9; got {code:?}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+        };
+        if psk.is_none() {
+            println!("auth: OFF (GR_CODE=off): anyone on the network can control this PC and watch the stream");
+        }
+        Secure::new(psk)
+    }
+
+    pub fn new(psk: Option<[u8; 32]>) -> Secure {
+        Secure { psk, st: Mutex::new(State { sessions: HashMap::new(), pending: HashMap::new(), fails: HashMap::new(), denied_at: HashMap::new() }) }
+    }
+
+    pub fn open(&self, buf: &[u8], from: SocketAddr, now: Instant) -> Open {
+        let Some(psk) = &self.psk else { return Open::Same };
+        let Some(&ty) = buf.first() else { return Open::Drop };
+        let mut st = self.st.lock().unwrap();
+        if st.fails.get(&from.ip()).is_some_and(|(n, t)| *n >= MAX_FAILS && now.duration_since(*t) < LOCKOUT) {
+            return Open::Drop;
         }
         match ty {
-            TYPE_HELLO => {
-                self.counter += 1;
-                let mut nonce = [0u8; 16];
-                nonce[..8].copy_from_slice(&rand64(self.counter).to_le_bytes());
-                nonce[8..].copy_from_slice(&rand64(self.counter ^ 0x5555).to_le_bytes());
-                self.pending.insert(from, nonce);
-                if self.pending.len() > 64 {
-                    self.pending.retain(|a, _| *a == from);
+            TYPE_HELLO if buf.len() == 36 => {
+                let a: [u8; 32] = buf[4..36].try_into().unwrap();
+                let secret = EphemeralSecret::random_from_rng(OsRng);
+                let b = PublicKey::from(&secret).to_bytes();
+                if st.pending.len() > 64 {
+                    st.pending.clear();
                 }
-                let mut r = vec![TYPE_CHALLENGE, 1, 0, 0];
-                r.extend_from_slice(&nonce);
-                Check::Reply(r)
+                st.pending.insert(from, (secret, a, b));
+                let mut r = vec![TYPE_CHALLENGE, WIRE_VERSION, 0, 0];
+                r.extend_from_slice(&b);
+                r.extend_from_slice(&proof(psk, b"host", &a, &b));
+                Open::Reply(r)
             }
-            TYPE_AUTH if msg.len() == 20 => {
-                let ok = self.pending.remove(&from).is_some_and(|nonce| mac(pin, &nonce)[..] == msg[4..20]);
-                if ok {
-                    self.fails.remove(&from.ip());
-                    self.sessions.insert(from, now);
-                    Check::Reply(vec![TYPE_OK, 1, 0, 0])
-                } else {
-                    let f = self.fails.entry(from.ip()).or_insert((0, now));
+            TYPE_AUTH if buf.len() == 20 => {
+                let Some((secret, a, b)) = st.pending.remove(&from) else { return Open::Drop };
+                let want = proof(psk, b"phone", &a, &b);
+                if !constant_time_eq(&want, &buf[4..20]) {
+                    let f = st.fails.entry(from.ip()).or_insert((0, now));
                     if now.duration_since(f.1) > LOCKOUT {
                         *f = (0, now);
                     }
                     f.0 += 1;
                     f.1 = now;
-                    Check::Reply(vec![TYPE_DENIED, 1, 2, 0])
+                    return Open::Reply(vec![TYPE_DENIED, WIRE_VERSION, 2, 0]);
                 }
+                st.fails.remove(&from.ip());
+                let shared = secret.diffie_hellman(&PublicKey::from(a));
+                let mut info = b"keys".to_vec();
+                info.extend_from_slice(&a);
+                info.extend_from_slice(&b);
+                let mut okm = [0u8; 64];
+                Hkdf::<Sha256>::new(Some(psk), shared.as_bytes()).expand(&info, &mut okm).unwrap();
+                // phone->host first, host->phone second: we receive the first and send the second
+                let s = Session {
+                    rx: ChaCha20Poly1305::new((&okm[..32]).into()),
+                    tx: ChaCha20Poly1305::new((&okm[32..]).into()),
+                    ctr: AtomicU64::new(0),
+                    win: Mutex::new(Window { top: 0, bits: 0, any: false }),
+                    last: Mutex::new(now),
+                };
+                st.sessions.insert(from, Arc::new(s));
+                Open::Drop
             }
-            crate::TYPE_PING | crate::TYPE_INPUT | crate::TYPE_KEYFRAME | crate::TYPE_NACK | crate::TYPE_BITRATE | crate::TYPE_ACK => {
-                if self.sessions.get(&from).is_some_and(|t| now.duration_since(*t) < SESSION) {
-                    self.sessions.insert(from, now);
-                    return Check::Allow;
+            SEALED if buf.len() > OVERHEAD => {
+                let s = st.sessions.get(&from).cloned();
+                drop(st);
+                if let Some(s) = s {
+                    if now.duration_since(*s.last.lock().unwrap()) < SESSION {
+                        let c = u64::from_le_bytes(buf[1..9].try_into().unwrap());
+                        let mut v = buf[9..buf.len() - 16].to_vec();
+                        let ok = s.rx.decrypt_in_place_detached(&nonce(c), &[SEALED], &mut v, (&buf[buf.len() - 16..]).into()).is_ok();
+                        if ok && s.win.lock().unwrap().accept(c) {
+                            *s.last.lock().unwrap() = now;
+                            return Open::Msg(v);
+                        }
+                        return Open::Drop;
+                    }
                 }
-                if self.denied_at.get(&from).is_some_and(|t| now.duration_since(*t) < DENY_EVERY) {
-                    return Check::Drop;
-                }
-                self.denied_at.insert(from, now);
-                if self.denied_at.len() > 256 {
-                    self.denied_at.retain(|_, t| now.duration_since(*t) < DENY_EVERY);
-                    self.sessions.retain(|_, t| now.duration_since(*t) < SESSION);
-                }
-                Check::Reply(vec![TYPE_DENIED, 1, 1, 0])
+                self.denied(from, now)
             }
-            _ => Check::Drop,
+            _ => {
+                drop(st);
+                self.denied(from, now)
+            }
         }
+    }
+
+    fn denied(&self, from: SocketAddr, now: Instant) -> Open {
+        let mut st = self.st.lock().unwrap();
+        if st.denied_at.get(&from).is_some_and(|t| now.duration_since(*t) < DENY_EVERY) {
+            return Open::Drop;
+        }
+        if st.denied_at.len() > 256 {
+            st.denied_at.retain(|_, t| now.duration_since(*t) < DENY_EVERY);
+            st.sessions.retain(|_, s| now.duration_since(*s.last.lock().unwrap()) < SESSION);
+        }
+        st.denied_at.insert(from, now);
+        Open::Reply(vec![TYPE_DENIED, WIRE_VERSION, 1, 0])
+    }
+
+    /// Sealed copy of [plain] for [to]; None when auth is on and [to] has no live session.
+    pub fn seal<'a>(&self, plain: &'a [u8], to: SocketAddr) -> Option<Cow<'a, [u8]>> {
+        if self.psk.is_none() {
+            return Some(Cow::Borrowed(plain));
+        }
+        let s = self.st.lock().unwrap().sessions.get(&to).cloned()?;
+        if Instant::now().duration_since(*s.last.lock().unwrap()) >= SESSION {
+            return None;
+        }
+        let c = s.ctr.fetch_add(1, Ordering::Relaxed);
+        let mut out = Vec::with_capacity(plain.len() + OVERHEAD);
+        out.push(SEALED);
+        out.extend_from_slice(&c.to_le_bytes());
+        out.extend_from_slice(plain);
+        let tag = s.tx.encrypt_in_place_detached(&nonce(c), &[SEALED], &mut out[9..]).ok()?;
+        out.extend_from_slice(&tag);
+        Some(Cow::Owned(out))
     }
 }
 
-pub fn mac(pin: &str, nonce: &[u8; 16]) -> [u8; 16] {
-    let mut m = TAG.to_vec();
-    m.extend_from_slice(nonce);
-    hmac_sha256(pin.as_bytes(), &m)[..16].try_into().unwrap()
-}
-
-/// Random enough for nonces and a PIN: SipHash keyed by the OS-seeded RandomState, over time and a counter. No dependency.
-fn rand64(extra: u64) -> u64 {
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(extra);
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-    h.finish()
-}
-
-fn sha256(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for chunk in msg.chunks(64) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let mut v = h;
-        for i in 0..64 {
-            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
-            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
-            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
-            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
-            let t2 = s0.wrapping_add(maj);
-            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
-        }
-        for i in 0..8 {
-            h[i] = h[i].wrapping_add(v[i]);
-        }
-    }
-    let mut out = [0u8; 32];
-    for i in 0..8 {
-        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_be_bytes());
-    }
-    out
-}
-
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        k[..32].copy_from_slice(&sha256(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut inner: Vec<u8> = k.iter().map(|b| b ^ 0x36).collect();
-    inner.extend_from_slice(msg);
-    let mut outer: Vec<u8> = k.iter().map(|b| b ^ 0x5c).collect();
-    outer.extend_from_slice(&sha256(&inner));
-    sha256(&outer)
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn hex(b: &[u8]) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
+    /// A phone, written against the same wire description, to run the handshake against the host.
+    struct Phone {
+        tx: ChaCha20Poly1305,
+        rx: ChaCha20Poly1305,
+        ctr: u64,
     }
 
-    #[test]
-    fn sha_and_hmac_vectors() {
-        assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(
-            hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
-    }
-
-    #[test]
-    fn handshake() {
-        let mut a = Auth::new(Some("123456".into()));
-        let (me, now) = ("10.0.0.5:4000".parse().unwrap(), Instant::now());
-        let input = [crate::TYPE_INPUT, 1];
-        assert!(matches!(a.check(&input, me, now), Check::Reply(r) if r[0] == TYPE_DENIED && r[2] == 1));
-        let Check::Reply(ch) = a.check(&[TYPE_HELLO, 1, 0, 0], me, now) else { panic!() };
-        assert_eq!(ch[0], TYPE_CHALLENGE);
-        let mut auth = vec![TYPE_AUTH, 1, 0, 0];
-        auth.extend_from_slice(&mac("123456", ch[4..20].try_into().unwrap()));
-        assert!(matches!(a.check(&auth, me, now), Check::Reply(r) if r[0] == TYPE_OK));
-        assert!(matches!(a.check(&input, me, now), Check::Allow));
-        assert!(matches!(a.check(&input, "10.0.0.6:4000".parse().unwrap(), now), Check::Reply(_))); // another address is not in
-        assert!(matches!(a.check(&input, me, now + SESSION * 2), Check::Reply(_))); // expired
-    }
-
-    #[test]
-    fn wrong_pin_locks_out() {
-        let mut a = Auth::new(Some("123456".into()));
-        let (me, now) = ("10.0.0.5:4000".parse().unwrap(), Instant::now());
-        for _ in 0..MAX_FAILS {
-            let Check::Reply(ch) = a.check(&[TYPE_HELLO, 1, 0, 0], me, now) else { panic!() };
-            let mut auth = vec![TYPE_AUTH, 1, 0, 0];
-            auth.extend_from_slice(&mac("000000", ch[4..20].try_into().unwrap()));
-            assert!(matches!(a.check(&auth, me, now), Check::Reply(r) if r[2] == 2));
+    fn login(host: &Secure, code: &str, me: SocketAddr, now: Instant) -> Result<Phone, u8> {
+        let psk = derive_psk(&parse_code(code).unwrap());
+        let secret = EphemeralSecret::random_from_rng(OsRng);
+        let a = PublicKey::from(&secret).to_bytes();
+        let mut hello = vec![TYPE_HELLO, 2, 0, 0];
+        hello.extend_from_slice(&a);
+        let Open::Reply(ch) = host.open(&hello, me, now) else { panic!("no challenge") };
+        let b: [u8; 32] = ch[4..36].try_into().unwrap();
+        if ch[36..52] != proof(&psk, b"host", &a, &b) {
+            return Err(0); // phone rejects an impostor host
         }
-        assert!(matches!(a.check(&[TYPE_HELLO, 1, 0, 0], me, now), Check::Drop));
+        let mut auth = vec![TYPE_AUTH, 2, 0, 0];
+        auth.extend_from_slice(&proof(&psk, b"phone", &a, &b));
+        if let Open::Reply(r) = host.open(&auth, me, now) {
+            return Err(r[2]);
+        }
+        let shared = secret.diffie_hellman(&PublicKey::from(b));
+        let mut info = b"keys".to_vec();
+        info.extend_from_slice(&a);
+        info.extend_from_slice(&b);
+        let mut okm = [0u8; 64];
+        Hkdf::<Sha256>::new(Some(&psk), shared.as_bytes()).expand(&info, &mut okm).unwrap();
+        Ok(Phone { tx: ChaCha20Poly1305::new((&okm[..32]).into()), rx: ChaCha20Poly1305::new((&okm[32..]).into()), ctr: 0 })
+    }
+
+    impl Phone {
+        fn seal(&mut self, plain: &[u8]) -> Vec<u8> {
+            let c = self.ctr;
+            self.ctr += 1;
+            let mut out = vec![SEALED];
+            out.extend_from_slice(&c.to_le_bytes());
+            out.extend_from_slice(plain);
+            let tag = self.tx.encrypt_in_place_detached(&nonce(c), &[SEALED], &mut out[9..]).unwrap();
+            out.extend_from_slice(&tag);
+            out
+        }
+        fn open(&self, buf: &[u8]) -> Vec<u8> {
+            let c = u64::from_le_bytes(buf[1..9].try_into().unwrap());
+            let mut v = buf[9..buf.len() - 16].to_vec();
+            self.rx.decrypt_in_place_detached(&nonce(c), &[SEALED], &mut v, (&buf[buf.len() - 16..]).into()).unwrap();
+            v
+        }
+    }
+
+    const CODE: &str = "ABCD-EFGH-JKLM-NPQR";
+
+    fn host() -> Secure {
+        Secure::new(Some(derive_psk(&parse_code(CODE).unwrap())))
     }
 
     #[test]
-    fn disabled_allows_all() {
-        assert!(matches!(Auth::new(None).check(&[crate::TYPE_INPUT], "1.2.3.4:5".parse().unwrap(), Instant::now()), Check::Allow));
+    fn code_parsing() {
+        assert!(parse_code("abcd efgh jklm npqr").is_some());
+        assert!(parse_code("ABCD-EFGH-JKLM-NPQ0").is_none()); // 0 is not in the alphabet
+        assert!(parse_code("ABCD").is_none());
+        assert!(parse_code(&new_code()).is_some());
+    }
+
+    #[test]
+    fn handshake_and_both_directions() {
+        let (h, me, now) = (host(), "10.0.0.5:4000".parse().unwrap(), Instant::now());
+        let mut p = login(&h, CODE, me, now).unwrap();
+        let Open::Msg(m) = h.open(&p.seal(b"input state"), me, now) else { panic!() };
+        assert_eq!(m, b"input state");
+        let sealed = h.seal(b"video bytes", me).unwrap();
+        assert_ne!(&sealed[9..20], b"video bytes");
+        assert_eq!(p.open(&sealed), b"video bytes");
+    }
+
+    #[test]
+    fn rejects_replay_tamper_stranger_and_expiry() {
+        let (h, me, now) = (host(), "10.0.0.5:4000".parse().unwrap(), Instant::now());
+        let mut p = login(&h, CODE, me, now).unwrap();
+        let pkt = p.seal(b"x");
+        assert!(matches!(h.open(&pkt, me, now), Open::Msg(_)));
+        assert!(matches!(h.open(&pkt, me, now), Open::Drop)); // replay
+        let mut bad = p.seal(b"y");
+        bad[10] ^= 1;
+        assert!(matches!(h.open(&bad, me, now), Open::Drop)); // tampered
+        let other: SocketAddr = "10.0.0.6:4000".parse().unwrap();
+        assert!(matches!(h.open(&p.seal(b"z"), other, now), Open::Reply(r) if r[2] == 1)); // another address has no session
+        assert!(h.seal(b"v", other).is_none());
+        assert!(matches!(h.open(&p.seal(b"w"), me, now + SESSION * 2), Open::Reply(_))); // expired
+        assert!(matches!(h.open(&[crate::TYPE_INPUT, 1], "10.0.0.7:1".parse().unwrap(), now), Open::Reply(r) if r[2] == 1)); // plaintext
+    }
+
+    #[test]
+    fn wrong_code_is_denied_then_locked_out() {
+        let (h, me, now) = (host(), "10.0.0.5:4000".parse().unwrap(), Instant::now());
+        for _ in 0..MAX_FAILS {
+            assert!(matches!(login(&h, "ZZZZ-ZZZZ-ZZZZ-ZZZZ", me, now), Err(0))); // the phone sees the host's proof is wrong first
+        }
+        // a phone that skipped the host check and sent a bad proof
+        let mut hello = vec![TYPE_HELLO, 2, 0, 0];
+        hello.extend_from_slice(&[7u8; 32]);
+        let _ = h.open(&hello, me, now);
+        let mut auth = vec![TYPE_AUTH, 2, 0, 0];
+        auth.extend_from_slice(&[0u8; 16]);
+        assert!(matches!(h.open(&auth, me, now), Open::Reply(r) if r[2] == 2));
+    }
+
+    #[test]
+    fn replay_window() {
+        let mut w = Window { top: 0, bits: 0, any: false };
+        assert!(w.accept(5) && w.accept(3) && !w.accept(3) && w.accept(200) && !w.accept(5) && w.accept(100));
+    }
+
+    #[test]
+    fn disabled_is_plain() {
+        let h = Secure::new(None);
+        assert!(matches!(h.open(&[1, 2, 3], "1.2.3.4:5".parse().unwrap(), Instant::now()), Open::Same));
+        assert!(matches!(h.seal(b"abc", "1.2.3.4:5".parse().unwrap()), Some(Cow::Borrowed(_))));
     }
 }

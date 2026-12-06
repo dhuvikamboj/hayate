@@ -115,7 +115,7 @@ impl Render for Ui {
                     }))))
             .child(div().flex().gap_4().child(field("Port", &port, 0, &f0, win, cx)).child(field("Adapter IP", &bind, 1, &f1, win, cx))
                 .child(div().text_xs().text_color(rgb(0x8a93a6)).child("blank = default port / all adapters; applies on Start")))
-            .child(card("AUTH", auth.trim_start_matches("auth: ").to_string()))
+            .child(card("PAIRING CODE", auth.trim_start_matches("auth: ").to_string()))
             .child(card("INPUT (phone → host)", input))
             .child(card("VIDEO", video))
             .child(div().flex().flex_col().p_3().rounded_md().bg(rgb(0x0b0d12)).text_xs().text_color(rgb(0x9aa4b5)).flex_grow()

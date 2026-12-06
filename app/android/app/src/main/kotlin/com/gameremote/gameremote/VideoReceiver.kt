@@ -23,11 +23,11 @@ class VideoReceiver(
     private val host: InetAddress,
     private val port: Int,
     private val surface: Surface,
-    pin: String,
+    code: String,
     private val onVideoSize: (Int, Int) -> Unit,
 ) {
     @Volatile private var running = true
-    val auth = Auth(pin)
+    val auth = Auth(code) { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } }
     private val sock = DatagramSocket().apply {
         receiveBufferSize = 4 shl 20 // a keyframe arrives as a burst of 100+ packets
         soTimeout = 2 // the repair timers below run between packets
@@ -105,6 +105,7 @@ class VideoReceiver(
 
     private fun netLoop() {
         val buf = ByteArray(2048)
+        val plain = ByteArray(2048)
         val pkt = DatagramPacket(buf, buf.size)
         var pingSeq = 0
         var lastPingUs = 0L
@@ -124,12 +125,13 @@ class VideoReceiver(
                     continue
                 }
                 val recv = nowUs()
-                val b = ByteBuffer.wrap(buf, 0, pkt.length).order(ByteOrder.LITTLE_ENDIAN)
-                when (buf[0].toInt()) {
-                    14, 16, 17 -> auth.handle(buf, pkt.length) { send(it) }
-                    6 -> if (pkt.length == 24) onPong(b, recv)
-                    3 -> if (pkt.length > 48) onVideo(b, pkt.length, recv)
-                    10 -> if (pkt.length > 24) audio.onPacket(b, pkt.length, recv, offsetUs)
+                val n = auth.open(buf, pkt.length, plain)
+                if (n < 1) continue
+                val b = ByteBuffer.wrap(plain, 0, n).order(ByteOrder.LITTLE_ENDIAN)
+                when (plain[0].toInt()) {
+                    6 -> if (n == 24) onPong(b, recv)
+                    3 -> if (n > 48) onVideo(b, n, recv)
+                    10 -> if (n > 24) audio.onPacket(b, n, recv, offsetUs)
                 }
             }
         } finally {
@@ -140,7 +142,9 @@ class VideoReceiver(
         }
     }
 
-    private fun send(bytes: ByteArray) = runCatching { sock.send(DatagramPacket(bytes, bytes.size, host, port)) }
+    private fun send(bytes: ByteArray) {
+        auth.seal(bytes)?.let { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } }
+    }
 
     private fun onPong(b: ByteBuffer, recv: Long) {
         val tPhone = b.getLong(8)
