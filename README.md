@@ -160,6 +160,19 @@ The most useful tips from testing: turn off AWDL on a Mac (`sudo ifconfig awdl0 
 
 The wire format is documented at the top of [`server/src/main.rs`](server/src/main.rs) and [`server/src/video.rs`](server/src/video.rs). Some internal names (the `gameremote://` pairing link, `gameremote.key`, the `com.gameremote` package id) come from the project's earlier name and are kept so existing installs keep working.
 
+## Testing
+
+The pad's multi-touch logic has an on-device test (`MultiTouchTest`): it feeds real multi-finger `MotionEvent`s through the touch code and checks the pad state (button combos, both sticks with buttons, sliding between buttons, 10 fingers, cancel). It sends to loopback, so no host is needed. With a phone connected over adb:
+
+```bash
+cd app && flutter build apk --debug
+cd android && ./gradlew :app:assembleDebugAndroidTest
+cd .. && adb install -r build/app/outputs/apk/debug/app-debug.apk && adb install -r build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -r -e class com.gameremote.gameremote.MultiTouchTest com.gameremote.gameremote.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Results are logged under the tag `MTTEST`. Host-side crypto and loss-recovery logic have unit tests in `server/` (`cargo test`).
+
 ## Status and limits
 
 - Android phones only. There is no iOS client.
