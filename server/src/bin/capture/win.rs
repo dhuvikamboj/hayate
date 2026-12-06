@@ -74,6 +74,7 @@ struct Ltr {
     acked: Option<usize>,    // slot holding the newest ACKed frame
     refresh: bool,           // next frame should be a refresh from `acked`
     q: std::collections::VecDeque<(Option<u32>, bool)>, // (token marked on this frame, is a refresh)
+    stats: (u32, u32, u32, u32), // per second: marked, ACKed (matched a slot), refreshes made, refresh asked but no ACKed slot
 }
 
 /// The NVIDIA encoder (measured: 50-66 ms per frame, 20 fps) holds each frame until the next input arrives, whatever
@@ -291,6 +292,7 @@ pub fn run() -> Result<()> {
                     let mut st = pipe.st.lock().unwrap();
                     if let Some(slot) = st.ltr.holds.iter().position(|h| *h == Some(tok)) {
                         st.ltr.acked = Some(slot);
+                        st.ltr.stats.1 += 1;
                     }
                     continue;
                 }
@@ -298,6 +300,7 @@ pub fn run() -> Result<()> {
                 if b[0] == b'r' && st.ltr.on && st.ltr.acked.is_some() {
                     st.ltr.refresh = true;
                 } else {
+                    if b[0] == b'r' && st.ltr.on { st.ltr.stats.3 += 1; }
                     st.key = true;
                 }
                 // The screen may be idle (no new frames): resend the last one now.
@@ -600,13 +603,27 @@ impl Pipe {
                     if st.ltr.refresh {
                         st.ltr.refresh = false;
                         if let Some(slot) = st.ltr.acked {
-                            api.SetValue(&CODECAPI_AVEncVideoUseLTRFrame, &(1u32 << slot).into())?;
-                            (entry.1, mark, st.ltr.next_slot) = (true, true, slot ^ 1); // keep the slot we predict from
+                            match api.SetValue(&CODECAPI_AVEncVideoUseLTRFrame, &(1u32 << slot).into()) {
+                                Ok(()) => {
+                                    (entry.1, mark, st.ltr.next_slot) = (true, true, slot ^ 1); // keep the slot we predict from
+                                    st.ltr.stats.2 += 1;
+                                }
+                                Err(e) => {
+                                    eprintln!("capture: UseLTRFrame failed ({e}); LTR off, keyframes from now on");
+                                    st.ltr.on = false;
+                                    st.key = true;
+                                }
+                            }
                         }
                     }
                     if mark {
                         let slot = st.ltr.next_slot;
-                        api.SetValue(&CODECAPI_AVEncVideoMarkLTRFrame, &(slot as u32).into())?;
+                        if let Err(e) = api.SetValue(&CODECAPI_AVEncVideoMarkLTRFrame, &(slot as u32).into()) {
+                            eprintln!("capture: MarkLTRFrame failed ({e}); LTR off, keyframes from now on");
+                            st.ltr.on = false;
+                            st.key = true;
+                        }
+                        st.ltr.stats.0 += 1;
                         st.ltr.next_token += 1;
                         let tok = st.ltr.next_token;
                         st.ltr.holds[slot] = Some(tok);
@@ -674,6 +691,11 @@ impl Pipe {
                     self.try_submit(&mut st);
                     if last_log.elapsed() > Duration::from_secs(1) {
                         let d = st.dbg;
+                        if st.ltr.on {
+                            let l = st.ltr.stats;
+                            eprintln!("capture: ltr marked {} acked {} refreshes {} refresh-without-ack {}", l.0, l.1, l.2, l.3);
+                            st.ltr.stats = (0, 0, 0, 0);
+                        }
                         eprintln!("capture: mft in->out avg {:.1} max {:.1} ms; submits {} real + {} duplicate; need {}", d.2 / (d.0 + d.1).max(1) as f64, d.3, d.0, d.1, st.need);
                         st.dbg = (0, 0, 0.0, 0.0);
                         last_log = Instant::now();
