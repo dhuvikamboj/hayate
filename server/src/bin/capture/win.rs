@@ -594,11 +594,21 @@ unsafe fn audio_loop() -> Result<()> {
         let capture: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
         eprintln!("capture: audio: WASAPI loopback, 48000 Hz 2 ch");
+        // GR_AUDIO_LOG=1: once a second, how many buffers/frames came, the longest gap between them, and how long
+        // writing to stdout took at worst (video records share that pipe).
+        let log = std::env::var_os("GR_AUDIO_LOG").is_some();
+        let (mut last, mut t0, mut bufs, mut frames_tot, mut gap_max, mut write_max) = (Instant::now(), Instant::now(), 0u32, 0u32, 0.0f64, 0.0f64);
         loop {
             while capture.GetNextPacketSize()? > 0 {
                 let (mut data, mut frames, mut bflags, mut qpc_pos) = (std::ptr::null_mut(), 0u32, 0u32, 0u64);
                 capture.GetBuffer(&mut data, &mut frames, &mut bflags, None, Some(&mut qpc_pos))?;
                 let t_del = qpc_ns(qpc());
+                if log {
+                    gap_max = gap_max.max(last.elapsed().as_secs_f64() * 1000.0);
+                    last = Instant::now();
+                    bufs += 1;
+                    frames_tot += frames;
+                }
                 let n = frames as usize;
                 let silent = bflags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
                 let src = std::slice::from_raw_parts(data as *const f32, if silent { 0 } else { n * 2 });
@@ -616,10 +626,16 @@ unsafe fn audio_loop() -> Result<()> {
                     rec.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
                 }
                 capture.ReleaseBuffer(frames)?;
+                let tw = Instant::now();
                 let mut out = std::io::stdout().lock();
                 if out.write_all(&rec).and_then(|_| out.flush()).is_err() {
                     std::process::exit(0);
                 }
+                write_max = write_max.max(tw.elapsed().as_secs_f64() * 1000.0);
+            }
+            if log && t0.elapsed() >= Duration::from_secs(1) {
+                eprintln!("capture: audio {bufs} buffers {frames_tot} frames/s, max gap {gap_max:.1} ms, max stdout wait {write_max:.1} ms");
+                (t0, bufs, frames_tot, gap_max, write_max) = (Instant::now(), 0, 0, 0.0, 0.0);
             }
             std::thread::sleep(Duration::from_millis(2));
         }
