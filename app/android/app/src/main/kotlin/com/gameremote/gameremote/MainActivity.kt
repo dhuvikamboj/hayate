@@ -70,6 +70,11 @@ class MainActivity : FlutterActivity() {
                     startVideo()
                     result.success(null)
                 }
+                "haptic" -> {
+                    val v = getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
+                    v.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_CLICK))
+                    result.success(null)
+                }
                 "settings" -> {
                     receiver?.configure(
                         call.argument<Int>("maxKbps") ?: 20_000, call.argument<Int>("minKbps") ?: 1_000,

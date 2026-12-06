@@ -436,7 +436,7 @@ class _ControllerPageState extends State<ControllerPage> {
       return;
     }
     _update(e);
-    if (b != null && _cfg.haptics) HapticFeedback.selectionClick();
+    if (b != null && _cfg.haptics) _video.invokeMethod('haptic'); // real vibrator: selectionClick is silent when the system's touch vibration is off
   }
 
   void _move(PointerMoveEvent e) {
