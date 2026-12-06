@@ -65,7 +65,12 @@ class MainActivity : FlutterActivity() {
                     videoPin = call.argument<String>("pin") ?: ""
                     if (call.argument<Boolean>("kotlinInput") == true && input == null) {
                         input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density, videoPin).also { l ->
-                            l.onRumble = { amp -> if (amp == 0) vibrator().cancel() else buzz(300, amp) } // host repeats every 200 ms while the game rumbles
+                            var rumbleAmp = 0; var rumbleUntil = 0L
+                            l.onRumble = { amp -> // host repeats every 500 ms while the game rumbles; re-arming the motor every time cancelled and restarted it
+                                val now = SystemClock.elapsedRealtime()
+                                if (amp == 0) { if (rumbleAmp != 0) vibrator().cancel(); rumbleAmp = 0 }
+                                else if (amp != rumbleAmp || now > rumbleUntil - 300) { buzz(900, amp); rumbleAmp = amp; rumbleUntil = now + 900 }
+                            }
                         }
                         startGyro()
                     }

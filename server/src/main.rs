@@ -46,7 +46,7 @@ pub const TYPE_NACK: u8 = 7;
 pub const TYPE_BITRATE: u8 = 8;
 pub const TYPE_ACK: u8 = 9;
 pub const TYPE_RESOLUTION: u8 = 18;
-/// host -> phone: [19, 1, large motor, small motor] (0..255 each); sent on change and repeated every 200 ms while on.
+/// host -> phone: [19, 1, large motor, small motor] (0..255 each); sent on change and repeated every 500 ms while on.
 pub const TYPE_RUMBLE: u8 = 19;
 pub const TYPE_AUDIO: u8 = 10;
 const TYPE_DISCOVER: u8 = 11;
@@ -310,7 +310,7 @@ fn main() {
             let _ = auth::send_to(&sock, &echo(input.seq, input.t_send_us, t_host_us, inject_ns), from);
             if let Some(inj) = injector.as_ref() {
                 let r = inj.rumble();
-                if r != rumble_sent.0 || (r != 0 && rumble_sent.1.elapsed() >= Duration::from_millis(200)) {
+                if r != rumble_sent.0 || (r != 0 && rumble_sent.1.elapsed() >= Duration::from_millis(500)) {
                     let _ = auth::send_to(&sock, &[TYPE_RUMBLE, 1, (r >> 8) as u8, r as u8], from);
                     rumble_sent = (r, Instant::now());
                 }
