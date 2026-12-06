@@ -1,6 +1,10 @@
-# gameremote
+# Hayate (疾風)
 
-Phone (Android) as a low-latency gamepad for Windows/macOS. Learning project: measure, then optimize.
+Turn your Android phone into a low-latency gamepad and screen for your Windows or macOS PC: touch controls and gyro aim go to the PC as a virtual Xbox 360 pad, the game's picture and sound stream back, and the game's rumble shakes the phone. Encrypted, paired with a code or QR. Learning project: measure, then optimize.
+
+*Hayate* is Japanese for a swift gale. Internal names such as the `gameremote://` pairing link, `gameremote.key` and the `com.gameremote` package id are kept so existing installs and pairings keep working.
+
+License: MIT.
 
 - `server/` — Rust host. UDP :7777 (or `cargo run --release -- <port>`). Windows: virtual Xbox 360 pad (needs the ViGEmBus driver).
   macOS: keyboard + mouse (needs Accessibility permission for the terminal running it; without it the host
@@ -36,7 +40,7 @@ existing installs keep working; nothing else here creates the virtual pad), copy
 `cargo build --release` (builds server.exe *and* capture.exe; `cargo run` alone builds only the server) and
 `cargo run --release`. Allow it through Windows Firewall (UDP 7777) when asked.
 
-Enter the computer's LAN IP (optionally `ip:port`) in the app. A PC with several network adapters needs `GR_BIND=<that adapter's IP>` (PowerShell: `$env:GR_BIND = "192.168.31.179"`) so replies leave from the address the phone connected to; otherwise the phone shows RTT `-` / loss 100% while video still arrives. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
+Enter the computer's LAN IP (optionally `ip:port`) in the app. A PC with several network adapters needs `GR_BIND=<that adapter's IP>` (PowerShell: `$env:GR_BIND = "192.168.1.50"`) so replies leave from the address the phone connected to; otherwise the phone shows RTT `-` / loss 100% while video still arrives. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
 
 Auth and encryption (on by default): the server prints `auth: pairing code ABCD-EFGH-JKLM-NPQR` at start and keeps it in `gameremote.key` (delete the file for a new code; `GR_CODE=<code>` sets one, `GR_CODE=off` turns auth and encryption off). Type the code into the app once; it is saved per host. 16 characters = 80 bits, so a captured handshake can't be guessed offline (a 6-digit PIN could). Handshake per phone socket (input and video each log in): ephemeral X25519 keys both ways, each side proves it knows the code (HMAC-SHA256 over both public keys, so a fake host is rejected by the phone and a wrong code by the host), keys from HKDF. After that every packet in both directions is ChaCha20-Poly1305 sealed (+25 bytes: marker, 8-byte counter, 16-byte tag) with replay rejection (128-packet window on the host, 64 on the phone); a session ends 15 s after its last good packet, new keys each login. A host that loses the session (restart) answers DENIED and the phone logs in again by itself. 5 wrong proofs lock an IP out for 30 s. Format and reasoning in `server/src/auth.rs`; crypto comes from RustCrypto crates on the host (x25519-dalek, chacha20poly1305, hkdf, hmac, sha2) and the JDK's X25519 / ChaCha20-Poly1305 on the phone (Android 13+). Not covered: discovery replies (name, port) and the DENIED/handshake messages are plaintext; someone who knows the code owns the session; traffic analysis (packet sizes and timing) is visible. Cost, measured on the Mac with the phone, same scenario (screen changing, ~0.5 Mbps video, so few packets: the video side was barely loaded): encryption on vs `GR_CODE=off`: capture→decoded p50 18.8-24.0 vs 21.3-22.9 ms, decode 6.7-7.8 vs 7.3-8.8 ms, RTT p50 5.3-5.5 vs 4.5-5.8 ms, audio capture→played 43-45 ms in both, 0 lost. No difference beyond run-to-run noise; a full-rate (20 Mbps, ~2000 packets/s) game stream on the PC is not measured yet.
 

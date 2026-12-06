@@ -75,7 +75,7 @@ class _ConnectPageState extends State<ConnectPage> {
     final q = Uri.tryParse(raw)?.queryParameters;
     final host = q?['h'], code = q?['c'];
     if (host == null || code == null) {
-      return setState(() => _error = 'That QR code is not from GameRemote');
+      return setState(() => _error = 'That QR code is not from Hayate');
     }
     _ip.text = host;
     _pin.text = code;
@@ -223,7 +223,7 @@ class _ConnectPageState extends State<ConnectPage> {
                         children: [
                           const Expanded(
                             child: Text(
-                              'GameRemote',
+                              'Hayate',
                               style: TextStyle(
                                 fontSize: 30,
                                 fontWeight: FontWeight.w600,

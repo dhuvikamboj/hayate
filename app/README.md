@@ -1,6 +1,6 @@
-# gameremote
+# Hayate (phone app)
 
-A new Flutter project.
+Flutter + Kotlin client. See the top-level README.
 
 ## Getting Started
 

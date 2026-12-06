@@ -1,4 +1,4 @@
-//! Game remote host: receives controller state over UDP, injects it, echoes timing back.
+//! Hayate host: receives controller state over UDP, injects it, echoes timing back.
 //!
 //! Wire format (little-endian). Phone -> host, INPUT, 36 bytes:
 //!   0  u8  type = 1        1  u8  version = 1     2  u16 buttons (XInput bit layout)

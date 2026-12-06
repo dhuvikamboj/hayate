@@ -252,7 +252,7 @@ impl Render for Ui {
                 div().flex().items_center().gap_4()
                     .child(qr_view(&payload))
                     .child(div().flex().flex_col().gap_2().w(px(300.))
-                        .child(div().child("Open GameRemote on your phone, tap Scan QR code and point the camera at this."))
+                        .child(div().child("Open Hayate on your phone, tap Scan QR code and point the camera at this."))
                         .child(div().text_xs().text_color(rgb(0x8a93a6)).child("The code includes your pairing code: only show it to your own phone.")))
                     .into_any_element()
             };
