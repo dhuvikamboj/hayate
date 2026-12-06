@@ -71,8 +71,11 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "haptic" -> {
+                    // Not USAGE_TOUCH (the default for EFFECT_CLICK): Android drops those when the system's "touch feedback" is off.
                     val v = getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
-                    v.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_CLICK))
+                    val e = android.os.VibrationEffect.createOneShot(18, 200)
+                    if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_MEDIA))
+                    else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).build())
                     result.success(null)
                 }
                 "settings" -> {
