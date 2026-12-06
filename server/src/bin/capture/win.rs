@@ -236,11 +236,13 @@ pub fn run() -> Result<()> {
             std::process::exit(0); // the server went away
         });
 
-        // GR_GPU_TIME=1: wait for copy + NV12 conversion to finish on the GPU and log how long that takes
-        // (tells GPU contention apart from a slow encoder). Costs a little latency, so diagnostics only.
+        // Wait for copy + NV12 conversion to finish on the GPU before handing the frame to the encoder. Measured on an
+        // RTX 4070 with a browser playing video: without the wait enc 30-55 ms / 36-48 fps, with it 17 ms / 60 fps
+        // (the encoder otherwise stalls on work still queued behind the other GPU load). GR_NO_GPU_WAIT=1 turns it off,
+        // GR_GPU_TIME=1 also logs how long the wait takes.
         let gpu_time = std::env::var_os("GR_GPU_TIME").is_some();
         let mut query: Option<ID3D11Query> = None;
-        if gpu_time {
+        if std::env::var_os("GR_NO_GPU_WAIT").is_none() {
             let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
             device.CreateQuery(&d, Some(&mut query))?;
         }
@@ -303,7 +305,7 @@ pub fn run() -> Result<()> {
                     }
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     gsum += ms; gmax = gmax.max(ms); gn += 1;
-                    if glog.elapsed() > Duration::from_secs(1) {
+                    if gpu_time && glog.elapsed() > Duration::from_secs(1) {
                         eprintln!("capture: gpu copy+convert avg {:.1} max {:.1} ms over {gn} frames", gsum / gn as f64, gmax);
                         (gsum, gmax, gn, glog) = (0.0, 0.0, 0, Instant::now());
                     }
