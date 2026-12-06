@@ -5,3 +5,7 @@
 /ui/target/
 gameremote.pin
 gameremote.key
+
+# installer build output and downloaded prerequisites
+/installer/redist/
+/installer/Output/

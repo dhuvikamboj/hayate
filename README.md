@@ -155,6 +155,7 @@ The most useful tips from testing: turn off AWDL on a Mac (`sudo ifconfig awdl0 
 | `server/mac/capture.swift` | macOS screen and audio capture and encoder |
 | `server/src/bin/capture/` | Windows capture and encoder (Desktop Duplication, Media Foundation, WASAPI) |
 | `ui/` | The optional host window |
+| `installer/` | Windows installer script (Inno Setup): checks for the Visual C++ runtime and the ViGEmBus driver, installs what is missing, then the host. Build it with `powershell -ExecutionPolicy Bypass -File installer\build.ps1` |
 | `docs/NOTES.md` | The engineering log: how each delay was found and cut, with measurements |
 
 The wire format is documented at the top of [`server/src/main.rs`](server/src/main.rs) and [`server/src/video.rs`](server/src/video.rs). Some internal names (the `gameremote://` pairing link, `gameremote.key`, the `com.gameremote` package id) come from the project's earlier name and are kept so existing installs keep working.
