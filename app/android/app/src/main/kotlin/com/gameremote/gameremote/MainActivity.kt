@@ -64,7 +64,9 @@ class MainActivity : FlutterActivity() {
                     videoPort = call.argument<Int>("port") ?: 7777
                     videoPin = call.argument<String>("pin") ?: ""
                     if (call.argument<Boolean>("kotlinInput") == true && input == null) {
-                        input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density, videoPin)
+                        input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density, videoPin).also { l ->
+                            l.onRumble = { amp -> if (amp == 0) vibrator().cancel() else buzz(300, amp) } // host repeats every 200 ms while the game rumbles
+                        }
                         startGyro()
                     }
                     startVideo()
@@ -72,10 +74,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "haptic" -> {
                     // Not USAGE_TOUCH (the default for EFFECT_CLICK): Android drops those when the system's "touch feedback" is off.
-                    val v = getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
-                    val e = android.os.VibrationEffect.createOneShot((call.argument<Int>("ms") ?: 40).toLong(), call.argument<Int>("amp") ?: 255) // a linear motor needs ~40 ms to be felt; 18 ms at 78% played but was not
-                    if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_MEDIA))
-                    else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).build())
+                    buzz(call.argument<Int>("ms") ?: 40, call.argument<Int>("amp") ?: 255) // a linear motor needs ~40 ms to be felt; 18 ms at 78% played but was not
                     result.success(null)
                 }
                 "settings" -> {
@@ -94,6 +93,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<Boolean>("enabled")?.let { v -> it.enabled = v }
                         call.argument<Int>("gyroMode")?.let { v -> it.gyroMode = v }
                         call.argument<Double>("gyroSens")?.let { v -> it.gyroSens = v.toFloat() }
+                        call.argument<Boolean>("rumble")?.let { v -> it.rumbleOn = v }
                     }
                     result.success(null)
                 }
@@ -120,6 +120,15 @@ class MainActivity : FlutterActivity() {
             input?.onGyro(e.values[0] * flip, e.values[1] * flip)
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+
+    private fun vibrator() = getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
+
+    // Not USAGE_TOUCH (the default for EFFECT_CLICK): Android drops those when the system's "touch feedback" is off.
+    private fun buzz(ms: Int, amp: Int) {
+        val e = android.os.VibrationEffect.createOneShot(ms.toLong(), amp.coerceIn(1, 255))
+        if (Build.VERSION.SDK_INT >= 33) vibrator().vibrate(e, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_MEDIA))
+        else @Suppress("DEPRECATION") vibrator().vibrate(e, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).build())
     }
 
     private fun startGyro() {

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class Settings {
   bool showStats = true;
   bool haptics = true;
+  bool rumble = true;
   int hapticAmp = 255; // 1..255
   int hapticMs = 40; // pulse length: 20 light, 40 medium, 70 strong
   double opacity = 0.8; // pad drawing, 0.3..1
@@ -35,6 +36,7 @@ class Settings {
     return Settings()
       ..showStats = p.getBool('showStats') ?? true
       ..haptics = p.getBool('haptics') ?? true
+      ..rumble = p.getBool('rumble') ?? true
       ..hapticMs = p.getInt('hapticMs') ?? 40
       ..hapticAmp = p.getInt('hapticAmp') ?? 255
       ..opacity = p.getDouble('opacity') ?? 0.8
@@ -67,6 +69,7 @@ class Settings {
     final p = await SharedPreferences.getInstance();
     await p.setBool('showStats', showStats);
     await p.setBool('haptics', haptics);
+    await p.setBool('rumble', rumble);
     await p.setInt('hapticMs', hapticMs);
     await p.setInt('hapticAmp', hapticAmp);
     await p.setDouble('opacity', opacity);
@@ -97,6 +100,7 @@ class Settings {
     final d = Settings();
     showStats = d.showStats;
     haptics = d.haptics;
+    rumble = d.rumble;
     hapticMs = d.hapticMs;
     hapticAmp = d.hapticAmp;
     opacity = d.opacity;

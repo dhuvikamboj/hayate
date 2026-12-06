@@ -12,6 +12,7 @@ pub use keyboard_mouse::*;
 #[cfg(windows)]
 mod windows_impl {
     use super::Pad;
+    use std::sync::{atomic::{AtomicU16, Ordering}, Arc};
     use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
     pub const BACKEND: &str = "ViGEm virtual Xbox 360 pad";
@@ -19,6 +20,7 @@ mod windows_impl {
     pub struct Injector {
         target: Xbox360Wired<Client>,
         last: Option<Pad>,
+        rumble: Arc<AtomicU16>, // (large motor << 8) | small motor, as the game last asked
     }
 
     impl Injector {
@@ -27,7 +29,17 @@ mod windows_impl {
             let mut target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
             target.plugin().map_err(|e| format!("{e:?}"))?;
             target.wait_ready().map_err(|e| format!("{e:?}"))?;
-            Ok(Self { target, last: None })
+            let rumble = Arc::new(AtomicU16::new(0));
+            let r = rumble.clone();
+            if let Ok(n) = target.request_notification() {
+                n.spawn_thread(move |_, d| r.store((d.large_motor as u16) << 8 | d.small_motor as u16, Ordering::Relaxed));
+            }
+            Ok(Self { target, last: None, rumble })
+        }
+
+        /// What the game currently asks the pad's motors to do: (large << 8) | small.
+        pub fn rumble(&self) -> u16 {
+            self.rumble.load(Ordering::Relaxed)
         }
 
         pub fn apply(&mut self, pad: &Pad, _dt: f32) {
@@ -120,6 +132,10 @@ mod keyboard_mouse {
         pub fn new() -> Result<Self, String> {
             let enigo = Enigo::new(&Settings::default()).map_err(|e| format!("{e:?}"))?;
             Ok(Self { enigo, held: 0, mouse_rem: (0.0, 0.0) })
+        }
+
+        pub fn rumble(&self) -> u16 {
+            0
         }
 
         pub fn apply(&mut self, pad: &Pad, dt: f32) {

@@ -228,6 +228,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 s.haptics,
                 (v) => s.haptics = v,
               ),
+              _switch(
+                'Game rumble',
+                'The phone shakes when the game rumbles the controller (Windows PC)',
+                s.rumble,
+                (v) => s.rumble = v,
+              ),
               _slider(
                 'Vibration length',
                 'Longer is easier to feel',

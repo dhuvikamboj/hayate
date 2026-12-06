@@ -39,6 +39,8 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     // User settings (menu). stickScale: thumb travel as a fraction of the drawn ring radius; deadzone: 0..0.4 of travel.
     @Volatile var deadzone = 0f
     @Volatile var stickScale = 1f
+    @Volatile var rumbleOn = true // Settings: Game rumble
+    @Volatile var onRumble: ((Int) -> Unit)? = null // 0..255 strength; the game's rumble request (host type 19)
     @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
 
     // Gyro aiming adds to the right stick. mode 0 off, 1 always, 2 only while LT is held. sens 1 = full stick at 120 deg/s.
@@ -173,6 +175,10 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
             // A connected UDP socket throws PortUnreachableException after an ICMP error (host not up yet): keep going.
             try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { if (!running) break else continue }
             val n = auth.open(buf, p.length, plain)
+            if (n == 4 && plain[0].toInt() == 19) { // RUMBLE [19, 1, large, small]
+                if (rumbleOn) onRumble?.invoke(maxOf(plain[2].toInt() and 0xff, plain[3].toInt() and 0xff))
+                continue
+            }
             if (n != 28 || plain[0].toInt() != 2) continue
             val b = ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN)
             synchronized(lock) { rtts += nowUs() - b.getLong(8); injectNs = b.getInt(24).toLong() and 0xffffffffL }

@@ -443,6 +443,7 @@ class _ControllerPageState extends State<ControllerPage> {
     'lowLatency': _cfg.lowLatency,
     'audioExtraMs': _cfg.audioExtraMs,
     'keepAwake': _cfg.keepAwake,
+    'rumble': _cfg.rumble,
   });
 
   void _setMenu(bool open) {
