@@ -36,7 +36,7 @@ existing installs keep working; nothing else here creates the virtual pad), copy
 `cargo build --release` (builds server.exe *and* capture.exe; `cargo run` alone builds only the server) and
 `cargo run --release`. Allow it through Windows Firewall (UDP 7777) when asked.
 
-Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
+Enter the computer's LAN IP (optionally `ip:port`) in the app. A PC with several network adapters needs `GR_BIND=<that adapter's IP>` (PowerShell: `$env:GR_BIND = "192.168.31.179"`) so replies leave from the address the phone connected to; otherwise the phone shows RTT `-` / loss 100% while video still arrives. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
 
 ## Roadmap
 

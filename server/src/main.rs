@@ -164,7 +164,10 @@ fn main() {
         .inspect_err(|e| eprintln!("input injection unavailable ({e}); running in measure-only mode"))
         .ok();
     let port = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
-    let sock = UdpSocket::bind(("0.0.0.0", port)).expect("bind UDP port");
+    // GR_BIND=<this PC's IP>: on a PC with several network adapters, replies leave from whichever address the routing
+    // table picks, and the phone's connected socket ignores replies from any other address (RTT "-", loss 100%).
+    let bind_ip = std::env::var("GR_BIND").unwrap_or_else(|_| "0.0.0.0".into());
+    let sock = UdpSocket::bind((bind_ip.as_str(), port)).expect("bind UDP port (GR_BIND must be one of this PC's addresses)");
     sock.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     grow_buffers(&sock);
     println!("listening on UDP {port} ({})", if injector.is_some() { inject::BACKEND } else { "measure only" });
