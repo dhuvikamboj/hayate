@@ -21,9 +21,15 @@ class AudioPlayer {
         const val BASE_TARGET_MS = 18
         const val BASE_MAX_MS = 40
         const val MAX_BURST_MS = 30
-        const val MAX_EXTRA_MS = 60 // user's extra cushion (Settings: Audio buffer)
+        const val MAX_EXTRA_MS = 60 // user's extra cushion (Settings: Sound smoothing)
+        const val MAX_ADAPT_MS = 60 // cushion the player adds by itself after underruns
+        const val ADAPT_STEP_MS = 8 // grown per underrun
+        const val ADAPT_DECAY_US = 5_000_000L // one ms given back per 5 s without an underrun
     }
     @Volatile var extraMs = 0
+    private var adaptMs = 0 // grows when the track runs dry (Wi-Fi jitter), shrinks slowly while it doesn't
+    private var adaptChangedUs = 0L
+    private var burstMs = 0
     private var targetMs = BASE_TARGET_MS
     private var maxQueueMs = BASE_MAX_MS
 
@@ -36,7 +42,7 @@ class AudioPlayer {
     private var lastTsUs = 0L
     private var lastUnderruns = -1
     private var fadeIn = false // after a gap (underrun or drop): ramp the next packet up so the jump isn't a click
-    private val silence = ByteArray(RATE * (BASE_TARGET_MS + MAX_BURST_MS + MAX_EXTRA_MS) / 1000 * 4)
+    private val silence = ByteArray(RATE * (BASE_TARGET_MS + MAX_BURST_MS + MAX_EXTRA_MS + MAX_ADAPT_MS) / 1000 * 4)
 
     private val lock = Object()
     private var packets = 0
@@ -50,8 +56,9 @@ class AudioPlayer {
         val ch = b.get(2).toInt().coerceIn(1, 2)
         val seq = b.getInt(4)
         val burst = (b.get(3).toInt() and 0xff).coerceAtMost(MAX_BURST_MS)
-        targetMs = BASE_TARGET_MS + burst + extraMs
-        maxQueueMs = BASE_MAX_MS + burst + extraMs
+        burstMs = burst
+        if (adaptMs > 0 && now - adaptChangedUs > ADAPT_DECAY_US) { adaptMs--; adaptChangedUs = now }
+        recalc()
         val capPhone = b.getLong(8) - offsetUs
         val bytes = len - 24
         val frames = bytes / (2 * ch)
@@ -71,6 +78,7 @@ class AudioPlayer {
         var queuedUs = maxOf(0L, written - playedFrames) * 1_000_000 / RATE
         val underruns = t.underrunCount
         if (underruns != lastUnderruns || written == 0L) { // ran dry: rebuild the cushion
+            if (lastUnderruns >= 0 && underruns != lastUnderruns) { adaptMs = minOf(adaptMs + ADAPT_STEP_MS, MAX_ADAPT_MS); adaptChangedUs = now; recalc() }
             lastUnderruns = underruns
             fadeIn = true
             val padFrames = ((targetMs * 1000 - queuedUs) * RATE / 1_000_000).toInt()
@@ -102,6 +110,11 @@ class AudioPlayer {
         }
     }
 
+    private fun recalc() {
+        targetMs = BASE_TARGET_MS + burstMs + extraMs + adaptMs
+        maxQueueMs = BASE_MAX_MS + burstMs + extraMs + adaptMs
+    }
+
     private fun ensureTrack(ch: Int): AudioTrack {
         track?.let { if (ch == channels) return it; it.release() }
         val mask = if (ch == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
@@ -113,7 +126,7 @@ class AudioPlayer {
                 .setSampleRate(RATE).setChannelMask(mask).build())
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(min, RATE * (BASE_MAX_MS + MAX_BURST_MS + MAX_EXTRA_MS + 20) / 1000 * 2 * ch))
+            .setBufferSizeInBytes(maxOf(min, RATE * (BASE_MAX_MS + MAX_BURST_MS + MAX_EXTRA_MS + MAX_ADAPT_MS + 20) / 1000 * 2 * ch))
             .build()
         t.play()
         track = t
@@ -134,7 +147,7 @@ class AudioPlayer {
         }
         val t = track
         val line = "audio ${(packets / windowSec).toInt()} pkt/s lost $lost dropped $dropped  " +
-            "underruns ${t?.underrunCount ?: 0}  p50/p99 ms: capture→played ${pcts(latencies)}  queued ${pcts(queues)}  " +
+            "underruns ${t?.underrunCount ?: 0} (cushion +$adaptMs ms)  p50/p99 ms: capture→played ${pcts(latencies)}  queued ${pcts(queues)}  " +
             (if (t != null) "track ${t.bufferSizeInFrames * 1000 / RATE} ms ${if (t.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) "LL" else "normal"}" else "")
         packets = 0; lost = 0; dropped = 0; latencies.clear(); queues.clear()
         line
