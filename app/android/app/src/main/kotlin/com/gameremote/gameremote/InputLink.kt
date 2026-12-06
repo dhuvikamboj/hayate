@@ -40,6 +40,20 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
     @Volatile var stickScale = 1f
     @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
 
+    // Gyro aiming adds to the right stick. mode 0 off, 1 always, 2 only while LT is held. sens 1 = full stick at 120 deg/s.
+    @Volatile var gyroMode = 0
+    @Volatile var gyroSens = 1f
+    @Volatile private var gx = 0
+    @Volatile private var gy = 0
+
+    /** Sensor thread: [yaw] right-positive and [pitch] up-positive, rad/s, already mapped for the screen rotation. */
+    fun onGyro(yaw: Float, pitch: Float) {
+        if (gyroMode == 0 || !enabled || (gyroMode == 2 && lt == 0)) { gx = 0; gy = 0; return }
+        val full = Math.toRadians(120.0).toFloat() / gyroSens
+        fun f(w: Float) = if (kotlin.math.abs(w) < 0.02f) 0 else (w / full * 32767).roundToInt().coerceIn(-32767, 32767) // 0.02 rad/s: sensor noise
+        gx = f(yaw); gy = f(pitch)
+    }
+
     // Layout, rebuilt when the window size changes.
     private var lw = 0f; private var lh = 0f
     private var btns = emptyList<Btn>()
@@ -144,7 +158,7 @@ class InputLink(host: InetAddress, port: Int, private val density: Float) {
             if (fromTouch) (now - touchUs).let { if (it in 0..500_000) touchToSend += it }
             ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
                 .put(1).put(1).putShort(buttons.toShort()).putInt(seq).putLong(now).putLong(touchUs)
-                .putShort(lx.toShort()).putShort(ly.toShort()).putShort(rx.toShort()).putShort(ry.toShort())
+                .putShort(lx.toShort()).putShort(ly.toShort()).putShort((rx + gx).coerceIn(-32767, 32767).toShort()).putShort((ry + gy).coerceIn(-32767, 32767).toShort())
                 .put(lt.toByte()).put(rt.toByte()).putShort(0).array()
         }
         runCatching { sock.send(DatagramPacket(pkt, pkt.size)) }

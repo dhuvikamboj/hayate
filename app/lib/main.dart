@@ -295,6 +295,8 @@ class _ControllerPageState extends State<ControllerPage> {
     'deadzone': _cfg.deadzone,
     'stickScale': _cfg.stickSize,
     'enabled': !_menu,
+    'gyroMode': _cfg.gyroMode,
+    'gyroSens': _cfg.gyroSens,
   });
 
   void _setMenu(bool open) {
@@ -479,6 +481,35 @@ class _ControllerPageState extends State<ControllerPage> {
                     (x) => _cfg.deadzone = x,
                     (x) => '${(x * 100).round()}%',
                   ),
+                  Row(
+                    children: [
+                      const SizedBox(width: 92, child: Text('Gyro aim')),
+                      Expanded(
+                        child: SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(value: 0, label: Text('Off')),
+                            ButtonSegment(value: 1, label: Text('Always')),
+                            ButtonSegment(value: 2, label: Text('While LT')),
+                          ],
+                          selected: {_cfg.gyroMode},
+                          onSelectionChanged: (v) {
+                            setState(() => _cfg.gyroMode = v.first);
+                            _push();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_cfg.gyroMode != 0)
+                    slider(
+                      'Gyro sens',
+                      _cfg.gyroSens,
+                      0.3,
+                      3,
+                      (x) => _cfg.gyroSens = x,
+                      (x) => '${x.toStringAsFixed(1)}x',
+                    ),
                   const SizedBox(height: 8),
                   Row(
                     children: [

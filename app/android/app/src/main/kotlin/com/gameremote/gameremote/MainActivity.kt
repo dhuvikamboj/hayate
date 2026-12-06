@@ -63,6 +63,7 @@ class MainActivity : FlutterActivity() {
                     videoPort = call.argument<Int>("port") ?: 7777
                     if (call.argument<Boolean>("kotlinInput") == true && input == null) {
                         input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density)
+                        startGyro()
                     }
                     startVideo()
                     result.success(null)
@@ -72,10 +73,12 @@ class MainActivity : FlutterActivity() {
                         call.argument<Double>("deadzone")?.let { v -> it.deadzone = v.toFloat() }
                         call.argument<Double>("stickScale")?.let { v -> it.stickScale = v.toFloat() }
                         call.argument<Boolean>("enabled")?.let { v -> it.enabled = v }
+                        call.argument<Int>("gyroMode")?.let { v -> it.gyroMode = v }
+                        call.argument<Double>("gyroSens")?.let { v -> it.gyroSens = v.toFloat() }
                     }
                     result.success(null)
                 }
-                "stop" -> { videoHost = null; stopVideo(); input?.stop(); input = null; result.success(null) }
+                "stop" -> { videoHost = null; stopVideo(); stopGyro(); input?.stop(); input = null; result.success(null) }
                 "stats" -> {
                     val now = SystemClock.elapsedRealtime()
                     val window = ((now - lastStatsMs) / 1000.0).coerceAtLeast(0.001)
@@ -87,6 +90,23 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    // Gyro -> InputLink.onGyro. Device axes: x along the short edge, y along the long edge. Held landscape with the top of
+    // the phone to the left (ROTATION_90) the screen's up is +x and its right is -y; ROTATION_270 flips both.
+    private val gyroListener = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val flip = if (display?.rotation == android.view.Surface.ROTATION_270) -1f else 1f
+            input?.onGyro(-e.values[0] * flip, e.values[1] * flip)
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+
+    private fun startGyro() {
+        val sm = getSystemService(SENSOR_SERVICE) as android.hardware.SensorManager
+        sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(gyroListener, it, android.hardware.SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    private fun stopGyro() = (getSystemService(SENSOR_SERVICE) as android.hardware.SensorManager).unregisterListener(gyroListener)
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val now = System.nanoTime()
