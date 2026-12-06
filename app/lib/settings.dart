@@ -12,7 +12,7 @@ class Settings {
   int gyroMode = 0; // 0 off, 1 always, 2 only while LT held
   double gyroSens = 1.0; // 1 = full stick at 120 deg/s
   int maxMbps =
-      20; // stream: ceiling for the adaptive bitrate (host clamps 0.5..50)
+      12; // stream: ceiling for the adaptive bitrate (host clamps 0.5..50)
   int minMbps = 1; // floor
   bool adaptive = true; // off: always ask for maxMbps
   bool audio = true;
@@ -42,7 +42,7 @@ class Settings {
       ..stickSize = p.getDouble('stickSize') ?? 1.0
       ..gyroMode = p.getInt('gyroMode') ?? 0
       ..gyroSens = p.getDouble('gyroSens') ?? 1.0
-      ..maxMbps = p.getInt('maxMbps') ?? 20
+      ..maxMbps = p.getInt('maxMbps') ?? 12
       ..minMbps = p.getInt('minMbps') ?? 1
       ..adaptive = p.getBool('adaptive') ?? true
       ..audio = p.getBool('audio') ?? true

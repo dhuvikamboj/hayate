@@ -97,7 +97,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     ActionChip(
                       label: const Text('Balanced'),
-                      onPressed: () => _preset(20, 1, true),
+                      onPressed: () => _preset(12, 1, true),
                     ),
                     ActionChip(
                       label: const Text('Best quality'),
@@ -105,7 +105,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     ActionChip(
                       label: const Text('Steady quality'),
-                      onPressed: () => _preset(20, 20, false),
+                      onPressed: () => _preset(12, 12, false),
                     ),
                   ],
                 ),

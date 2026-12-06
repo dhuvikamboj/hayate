@@ -80,7 +80,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "settings" -> {
                     receiver?.configure(
-                        call.argument<Int>("maxKbps") ?: 20_000, call.argument<Int>("minKbps") ?: 1_000,
+                        call.argument<Int>("maxKbps") ?: 12_000, call.argument<Int>("minKbps") ?: 1_000,
                         call.argument<Boolean>("adaptive") ?: true, call.argument<Boolean>("audio") ?: true, call.argument<Boolean>("video") ?: true, call.argument<Int>("width") ?: 1280)
                     receiver?.tune(
                         call.argument<Boolean>("ltr") ?: true, call.argument<Boolean>("nack") ?: true,

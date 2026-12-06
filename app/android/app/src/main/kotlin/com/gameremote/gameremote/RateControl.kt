@@ -7,10 +7,10 @@ package com.gameremote.gameremote
  * arriving so the queue drains. While the queue stays empty, probe upward 5% every 100 ms.
  */
 class RateControl {
-    private var maxKbps = 20_000
+    private var maxKbps = 12_000
     private var minKbps = 1_000
     private var adaptive = true // off: hold at maxKbps
-    var targetKbps = 20_000
+    var targetKbps = 12_000
         private set
     var queueUs = 0L // smoothed one-way delay above the baseline: how long packets sit in some queue
         private set
