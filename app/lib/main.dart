@@ -439,9 +439,7 @@ class _ControllerPageState extends State<ControllerPage> {
     }
     _update(e);
     if (b != null && _cfg.haptics)
-      _video.invokeMethod(
-        'haptic',
-      ); // real vibrator: selectionClick is silent when the system's touch vibration is off
+      _video.invokeMethod('haptic', {'ms': _cfg.hapticMs});
   }
 
   void _move(PointerMoveEvent e) {

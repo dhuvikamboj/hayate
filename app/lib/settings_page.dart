@@ -188,6 +188,23 @@ class _SettingsPageState extends State<SettingsPage> {
                 s.haptics,
                 (v) => s.haptics = v,
               ),
+              ListTile(
+                title: const Text('Haptic strength'),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 20, label: Text('Light')),
+                      ButtonSegment(value: 40, label: Text('Medium')),
+                      ButtonSegment(value: 70, label: Text('Strong')),
+                    ],
+                    selected: {s.hapticMs},
+                    onSelectionChanged: (v) =>
+                        setState(() => s.hapticMs = v.first),
+                  ),
+                ),
+              ),
               _slider(
                 'Pad opacity',
                 'How visible the buttons are',
