@@ -236,6 +236,15 @@ pub fn run() -> Result<()> {
             std::process::exit(0); // the server went away
         });
 
+        // GR_GPU_TIME=1: wait for copy + NV12 conversion to finish on the GPU and log how long that takes
+        // (tells GPU contention apart from a slow encoder). Costs a little latency, so diagnostics only.
+        let gpu_time = std::env::var_os("GR_GPU_TIME").is_some();
+        let mut query: Option<ID3D11Query> = None;
+        if gpu_time {
+            let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+            device.CreateQuery(&d, Some(&mut query))?;
+        }
+        let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
@@ -285,6 +294,20 @@ pub fn run() -> Result<()> {
                 ManuallyDrop::drop(&mut streams[0].pInputSurface);
                 r?;
                 ctx.Flush();
+                if let Some(q) = &query {
+                    let t0 = Instant::now();
+                    ctx.End(q);
+                    let mut done = windows::core::BOOL(0);
+                    while !done.as_bool() && t0.elapsed() < Duration::from_millis(200) {
+                        let _ = ctx.GetData(q, Some(&mut done as *mut _ as *mut _), 4, 0);
+                    }
+                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    gsum += ms; gmax = gmax.max(ms); gn += 1;
+                    if glog.elapsed() > Duration::from_secs(1) {
+                        eprintln!("capture: gpu copy+convert avg {:.1} max {:.1} ms over {gn} frames", gsum / gn as f64, gmax);
+                        (gsum, gmax, gn, glog) = (0.0, 0.0, 0, Instant::now());
+                    }
+                }
                 let mut st = pipe.st.lock().unwrap();
                 if st.pending.is_some() {
                     st.dropped += 1;
