@@ -309,6 +309,10 @@ pub fn run() -> Result<()> {
             let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
             device.CreateQuery(&d, Some(&mut query))?;
         }
+        let canvas = texture(sw, sh, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
+        let mut canvas_view = None;
+        vdev.CreateVideoProcessorInputView(&canvas, &vpe, &ivd, Some(&mut canvas_view))?;
+        let canvas_view = canvas_view.unwrap();
         let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: true };
         let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
@@ -360,21 +364,12 @@ pub fn run() -> Result<()> {
                     cur.stats.1 += 1;
                     eprintln!("capture: pointer shape type {} {}x{} pitch {} ({} bytes)", si.Type, si.Width, si.Height, si.Pitch, need);
                     let (cw, ch, px) = cursor_bgra(si.Type, si.Width, si.Height, si.Pitch, &cur.buf);
-                    let init = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr().cast(), SysMemPitch: cw * 4, SysMemSlicePitch: 0 };
-                    let desc = D3D11_TEXTURE2D_DESC {
-                        Width: cw, Height: ch, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT,
-                        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32, ..Default::default()
-                    };
-                    let (mut t, mut v) = (None, None);
-                    if device.CreateTexture2D(&desc, Some(&init), Some(&mut t)).is_ok()
-                        && let Some(t) = t
-                        && vdev.CreateVideoProcessorInputView(&t, &vpe, &ivd, Some(&mut v)).is_ok()
-                        && let Some(v) = v
-                    {
-                        cur.shape = Some((t, v, cw, ch));
-                        moved = true;
-                    }
+                    // The processor's input views must match its input size, so shapes go into the corner of a
+                    // full-size canvas and the stream's source rect picks them out.
+                    let bx = D3D11_BOX { left: 0, top: 0, front: 0, right: cw.min(sw), bottom: ch.min(sh), back: 1 };
+                    ctx.UpdateSubresource(&canvas, 0, Some(&bx), px.as_ptr().cast(), cw * 4, 0);
+                    cur.shape = Some((canvas.clone(), canvas_view.clone(), cw, ch));
+                    moved = true;
                 }
             }
             let new_image = fi.LastPresentTime != 0 && res.is_some();
