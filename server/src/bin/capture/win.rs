@@ -55,7 +55,12 @@ struct State {
     times: (u64, u64), // t_cap, t_del of the frame inside the encoder
     dropped: u32,
     warned_hold: bool,
+    flushed: bool, // the held frame was already pushed out with a duplicate (no newer frame came)
 }
+
+/// The NVIDIA encoder (measured: 50-66 ms per frame, 20 fps) holds each frame until the next input arrives, whatever
+/// low-latency settings say. After this long without a new frame we feed it one anyway, a duplicate if the screen is idle.
+const HOLD_MS: u64 = 6;
 
 struct Pipe {
     mft: IMFTransform,
@@ -187,6 +192,7 @@ pub fn run() -> Result<()> {
                 times: (0, 0),
                 dropped: 0,
                 warned_hold: false,
+                flushed: false,
             }),
         }));
         eprintln!("capture: {sw}x{sh} -> {w}x{h} {fps} fps {} Mbps, encoder {name}", bitrate / 1_000_000);
@@ -231,7 +237,7 @@ pub fn run() -> Result<()> {
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
-            match dup.AcquireNextFrame(100, &mut fi, &mut res) {
+            match dup.AcquireNextFrame(HOLD_MS as u32 - 1, &mut fi, &mut res) {
                 Ok(()) => {}
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                     pipe.try_submit(&mut pipe.st.lock().unwrap()); // lets a stuck "busy" time out
@@ -375,21 +381,33 @@ impl Pipe {
     }
 
     fn try_submit(&self, st: &mut State) {
-        if st.need == 0 || st.pending.is_none() {
+        if st.need == 0 {
             return;
         }
         if let Some(t) = st.busy_since {
-            // An encoder that ignores low-latency mode holds a frame until it gets the next one: after
-            // 50 ms, give it one more instead of stalling forever.
-            if t.elapsed() < Duration::from_millis(50) {
+            // An encoder that ignores low-latency mode holds a frame until it gets the next one.
+            if t.elapsed() < Duration::from_millis(HOLD_MS) {
                 return;
             }
             if !st.warned_hold {
                 st.warned_hold = true;
-                eprintln!("capture: encoder holds frames (low-latency mode not honored): expect +1 frame of delay");
+                eprintln!("capture: encoder holds frames (low-latency mode not honored): pushing them out after {HOLD_MS} ms");
             }
         }
-        let f = st.pending.take().unwrap();
+        let f = match st.pending.take() {
+            Some(f) => {
+                st.flushed = false;
+                f
+            }
+            // Idle screen: nothing newer will come, so feed the same picture again (once) to release the held one.
+            None => match st.last {
+                Some(idx) if st.busy_since.is_some() && !st.flushed => {
+                    st.flushed = true;
+                    Frame { idx, t_cap: st.times.0, t_del: st.times.1 }
+                }
+                _ => return,
+            },
+        };
         let r = unsafe {
             (|| -> Result<()> {
                 if st.key {
