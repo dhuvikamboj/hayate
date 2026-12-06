@@ -92,24 +92,33 @@ struct Cursor {
     ok: bool, // false after drawing it failed once
 }
 
-/// Desktop Duplication leaves the pointer out of the image. Copy the desktop into a GDI-compatible texture and let Windows
-/// draw the current cursor onto it (DrawIconEx handles alpha and invert shapes like the I-beam). Ok(false) = no cursor showing.
-unsafe fn draw_pointer(ctx: &ID3D11DeviceContext, desktop: &ID3D11Texture2D, gdi: &ID3D11Texture2D, pos: (i32, i32)) -> Result<bool> {
+/// Desktop Duplication leaves the pointer out of the image. Copy the desktop into `comp`, copy the small region around the
+/// pointer into a GDI-compatible `patch` texture, let Windows draw the current cursor there (DrawIconEx handles alpha and
+/// invert shapes like the I-beam) and copy it back. Doing GDI on the whole 1080p surface cost 8-14 ms of GPU sync per frame.
+/// Ok(false) = no cursor showing.
+unsafe fn draw_pointer(ctx: &ID3D11DeviceContext, desktop: &ID3D11Texture2D, comp: &ID3D11Texture2D, patch: &ID3D11Texture2D,
+    pos: (i32, i32), (sw, sh): (u32, u32)) -> Result<bool> {
     unsafe {
         let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
         GetCursorInfo(&mut ci)?;
         if ci.flags.0 & CURSOR_SHOWING.0 == 0 || ci.hCursor.is_invalid() {
             return Ok(false);
         }
-        ctx.CopyResource(gdi, desktop);
-        let surf: IDXGISurface1 = gdi.cast()?;
+        ctx.CopyResource(comp, desktop);
+        let (x0, y0) = (pos.0.clamp(0, sw as i32 - PATCH as i32) as u32, pos.1.clamp(0, sh as i32 - PATCH as i32) as u32);
+        let bx = D3D11_BOX { left: x0, top: y0, front: 0, right: x0 + PATCH, bottom: y0 + PATCH, back: 1 };
+        ctx.CopySubresourceRegion(patch, 0, 0, 0, 0, desktop, 0, Some(&bx));
+        let surf: IDXGISurface1 = patch.cast()?;
         let hdc = surf.GetDC(false)?;
-        let r = DrawIconEx(hdc, pos.0, pos.1, HICON(ci.hCursor.0), 0, 0, 0, None, DI_NORMAL);
+        let r = DrawIconEx(hdc, pos.0 - x0 as i32, pos.1 - y0 as i32, HICON(ci.hCursor.0), 0, 0, 0, None, DI_NORMAL);
         surf.ReleaseDC(None)?;
         r?;
+        ctx.CopySubresourceRegion(comp, 0, x0, y0, 0, patch, 0, None);
         Ok(true)
     }
 }
+
+const PATCH: u32 = 128; // the pointer's surroundings; cursors are 32-64 px
 
 pub fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -282,19 +291,19 @@ pub fn run() -> Result<()> {
         }
         // The pointer is optional: if its texture can't be set up, run without it rather than not at all.
         let gdi = (|| -> Result<_> {
+            let t = texture(sw, sh, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)?;
             let desc = D3D11_TEXTURE2D_DESC {
-                Width: sw, Height: sh, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                Width: PATCH, Height: PATCH, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
                 MiscFlags: D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32,
                 ..Default::default()
             };
-            let mut t = None;
-            device.CreateTexture2D(&desc, None, Some(&mut t))?;
-            let t = t.unwrap();
+            let mut patch = None;
+            device.CreateTexture2D(&desc, None, Some(&mut patch))?;
             let mut v = None;
             vdev.CreateVideoProcessorInputView(&t, &vpe, &ivd, Some(&mut v))?;
-            Ok((t, v.unwrap()))
+            Ok((t, v.unwrap(), patch.unwrap()))
         })();
         if let Err(e) = &gdi {
             eprintln!("capture: pointer overlay unavailable ({e}); continuing without it");
@@ -369,8 +378,8 @@ pub fn run() -> Result<()> {
                     (0..3).find(|&i| Some(i) != st.last && Some(i) != st.pending.map(|f| f.idx)).unwrap()
                 };
                 let mut view = input_view.as_ref().unwrap();
-                if cur.ok && cur.visible && let Ok((gt, gv)) = &gdi {
-                    match draw_pointer(&ctx, &bgra, gt, cur.pos) {
+                if cur.ok && cur.visible && let Ok((gt, gv, gp)) = &gdi {
+                    match draw_pointer(&ctx, &bgra, gt, gp, cur.pos, (sw, sh)) {
                         Ok(true) => view = gv,
                         Ok(false) => {}
                         Err(e) => {
