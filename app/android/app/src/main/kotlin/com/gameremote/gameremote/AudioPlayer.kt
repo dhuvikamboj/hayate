@@ -9,16 +9,21 @@ import java.nio.ByteBuffer
 /**
  * Plays AUDIO packets (format in server/src/video.rs: 48 kHz s16 PCM, 2.7 ms each from the Core Audio tap) on a
  * low-latency AudioTrack. The track's queue is the jitter buffer: after an underrun (or at start) we pad silence up to
- * TARGET_MS before writing; a packet that would push the queue past MAX_QUEUE_MS is dropped (bounds latency, absorbs
+ * targetMs before writing; a packet that would push the queue past maxQueueMs is dropped (bounds latency, absorbs
  * host/phone clock drift). With the host's SCK fallback (20 ms bursts up to 17 ms late) these need ~30/70.
  */
 class AudioPlayer {
     private companion object {
         const val RATE = 48_000
         // Both include the phone's output pipeline (~16 ms: "queued" is measured to the DAC via AudioTimestamp).
-        const val TARGET_MS = 18
-        const val MAX_QUEUE_MS = 40
+        // The host reports how coarsely it delivers audio (header byte 3, ms): both grow by that, so a 10 ms burst
+        // (Windows WASAPI) doesn't run the track dry the way the Mac's 2.7 ms pieces never do.
+        const val BASE_TARGET_MS = 18
+        const val BASE_MAX_MS = 40
+        const val MAX_BURST_MS = 30
     }
+    private var targetMs = BASE_TARGET_MS
+    private var maxQueueMs = BASE_MAX_MS
 
     private var track: AudioTrack? = null
     private var channels = 0
@@ -29,7 +34,7 @@ class AudioPlayer {
     private var lastTsUs = 0L
     private var lastUnderruns = -1
     private var fadeIn = false // after a gap (underrun or drop): ramp the next packet up so the jump isn't a click
-    private val silence = ByteArray(RATE * TARGET_MS / 1000 * 4)
+    private val silence = ByteArray(RATE * (BASE_TARGET_MS + MAX_BURST_MS) / 1000 * 4)
 
     private val lock = Object()
     private var packets = 0
@@ -42,6 +47,9 @@ class AudioPlayer {
     fun onPacket(b: ByteBuffer, len: Int, now: Long, offsetUs: Long) {
         val ch = b.get(2).toInt().coerceIn(1, 2)
         val seq = b.getInt(4)
+        val burst = (b.get(3).toInt() and 0xff).coerceAtMost(MAX_BURST_MS)
+        targetMs = BASE_TARGET_MS + burst
+        maxQueueMs = BASE_MAX_MS + burst
         val capPhone = b.getLong(8) - offsetUs
         val bytes = len - 24
         val frames = bytes / (2 * ch)
@@ -63,7 +71,7 @@ class AudioPlayer {
         if (underruns != lastUnderruns || written == 0L) { // ran dry: rebuild the cushion
             lastUnderruns = underruns
             fadeIn = true
-            val padFrames = ((TARGET_MS * 1000 - queuedUs) * RATE / 1_000_000).toInt()
+            val padFrames = ((targetMs * 1000 - queuedUs) * RATE / 1_000_000).toInt()
             if (padFrames > 0) {
                 val w = t.write(silence, 0, minOf(silence.size, padFrames * 2 * ch), AudioTrack.WRITE_NON_BLOCKING)
                 if (w > 0) { written += w / (2 * ch); queuedUs += w / (2 * ch) * 1_000_000L / RATE }
@@ -71,7 +79,7 @@ class AudioPlayer {
             }
         }
         if (gap > 0) fadeIn = true
-        if (queuedUs > MAX_QUEUE_MS * 1000) { fadeIn = true; synchronized(lock) { dropped++; packets++; lost += gap }; return }
+        if (queuedUs > maxQueueMs * 1000) { fadeIn = true; synchronized(lock) { dropped++; packets++; lost += gap }; return }
 
         if (fadeIn) { // ~2 ms linear ramp, in place in the receive buffer
             fadeIn = false
@@ -103,7 +111,7 @@ class AudioPlayer {
                 .setSampleRate(RATE).setChannelMask(mask).build())
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(min, RATE * (MAX_QUEUE_MS + 20) / 1000 * 2 * ch))
+            .setBufferSizeInBytes(maxOf(min, RATE * (BASE_MAX_MS + MAX_BURST_MS + 20) / 1000 * 2 * ch))
             .build()
         t.play()
         track = t

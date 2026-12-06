@@ -6,7 +6,7 @@
 //!   4 u32 frame_id  8 u16 frag_index  10 u16 frag_count  12 u16 width  14 u16 height
 //!   16 u64 t_capture_us  24 u64 t_delivered_us  32 u64 t_encoded_us  40 u64 t_sent_us  (host clock)
 //!
-//! AUDIO packet, host -> phone: 0 u8 type = 10  1 u8 version  2 u8 channels  3 u8 reserved  4 u32 seq
+//! AUDIO packet, host -> phone: 0 u8 type = 10  1 u8 version  2 u8 channels  3 u8 burst_ms (how coarsely the helper delivers: the phone widens its cushion by it)  4 u32 seq
 //!   8 u64 t_capture_us (first sample)  16 u64 t_sent_us  24.. PCM s16le interleaved, 48 kHz, AUDIO_FRAMES frames.
 //!   Not kept for resend: a late audio packet is useless, the phone just plays on.
 //!
@@ -41,6 +41,9 @@ pub const MAX_PAYLOAD: usize = 1400 - HEADER;
 const HISTORY: usize = 32;
 /// 5 ms at 48 kHz per AUDIO packet (960 B stereo): small enough that one loss is a short dropout.
 const AUDIO_FRAMES: usize = 240;
+/// How coarsely the helper delivers audio, in ms (AUDIO header byte 3): the phone sizes its jitter cushion from it.
+/// WASAPI loopback hands over ~10 ms buffers (two packets back to back); the Mac's Core Audio tap ~2.7 ms.
+const AUDIO_BURST_MS: u8 = if cfg!(windows) { 10 } else { 0 };
 
 pub struct Video {
     dest: Mutex<Option<SocketAddr>>,
@@ -259,7 +262,7 @@ fn sender(stdout: impl Read, v: &Video) {
             let t_cap = u64::from_le_bytes(rec[5..13].try_into().unwrap()) / 1000;
             for (i, chunk) in rec[29..].chunks(AUDIO_FRAMES * 2 * ch).enumerate() {
                 let mut pkt = Vec::with_capacity(24 + chunk.len());
-                pkt.extend_from_slice(&[TYPE_AUDIO, VERSION, ch as u8, 0]);
+                pkt.extend_from_slice(&[TYPE_AUDIO, VERSION, ch as u8, AUDIO_BURST_MS]);
                 pkt.extend_from_slice(&audio_seq.to_le_bytes());
                 pkt.extend_from_slice(&(t_cap + (i * AUDIO_FRAMES) as u64 * 1_000_000 / 48_000).to_le_bytes());
                 pkt.extend_from_slice(&now_us().to_le_bytes());
