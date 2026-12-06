@@ -139,6 +139,42 @@ class _SettingsPageState extends State<SettingsPage> {
                   (v) => s.minMbps = v.round(),
                   (v) => '${v.round()} Mbps',
                 ),
+              ListTile(
+                title: const Text('Resolution'),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final r in const [
+                        (960, '540p'),
+                        (1280, '720p'),
+                        (1600, '900p'),
+                        (1920, '1080p'),
+                        (2560, '1440p'),
+                      ])
+                        ChoiceChip(
+                          label: Text(r.$2),
+                          selected: s.width == r.$1,
+                          onSelected: (_) => setState(() => s.width = r.$1),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Higher = sharper but more encode/decode delay and bandwidth. The picture pauses 1-2 s when it changes. Sizes assume a 16:9 screen.',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ),
+              _switch(
+                'Video',
+                'Off = controller only: no picture, lowest bitrate',
+                s.video,
+                (v) => s.video = v,
+              ),
               _switch(
                 'Game audio',
                 'Off skips playing the sound (saves phone CPU)',
