@@ -14,6 +14,8 @@ class Settings {
   int minMbps = 1; // floor
   bool adaptive = true; // off: always ask for maxMbps
   bool audio = true;
+  int width =
+      1280; // stream width in pixels (the host keeps the screen's aspect ratio)
   bool video = true; // off: controller only, no picture
   bool keepAwake = true;
   Map<String, String> pins = {}; // "ip:port" -> PIN
@@ -33,6 +35,7 @@ class Settings {
       ..minMbps = p.getInt('minMbps') ?? 1
       ..adaptive = p.getBool('adaptive') ?? true
       ..audio = p.getBool('audio') ?? true
+      ..width = p.getInt('width') ?? 1280
       ..video = p.getBool('video') ?? true
       ..keepAwake = p.getBool('keepAwake') ?? true
       ..pins = {
@@ -57,6 +60,7 @@ class Settings {
     await p.setInt('minMbps', minMbps);
     await p.setBool('adaptive', adaptive);
     await p.setBool('audio', audio);
+    await p.setInt('width', width);
     await p.setBool('video', video);
     await p.setBool('keepAwake', keepAwake);
     await p.setStringList('hosts', hosts);
@@ -79,6 +83,7 @@ class Settings {
     minMbps = d.minMbps;
     adaptive = d.adaptive;
     audio = d.audio;
+    width = d.width;
     video = d.video;
     keepAwake = d.keepAwake;
   }

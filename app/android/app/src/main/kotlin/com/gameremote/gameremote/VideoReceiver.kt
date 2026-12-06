@@ -70,7 +70,10 @@ class VideoReceiver(
     @Volatile private var audioOn = true
     @Volatile private var videoOn = true // off: controller only; video packets are dropped unread and the host is asked for its lowest bitrate
 
-    fun configure(maxKbps: Int, minKbps: Int, adaptive: Boolean, audio: Boolean, video: Boolean) {
+    @Volatile private var width = 1280 // max stream width asked of the host (RESOLUTION, resent with the bitrate)
+
+    fun configure(maxKbps: Int, minKbps: Int, adaptive: Boolean, audio: Boolean, video: Boolean, widthPx: Int) {
+        width = widthPx
         if (video) rate.configure(maxKbps, minKbps, adaptive) else rate.configure(500, 500, false)
         audioOn = audio
         videoOn = video
@@ -237,6 +240,7 @@ class VideoReceiver(
             val b = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
             b.put(8).put(1).putShort(0).putInt(rate.targetKbps)
             send(b.array())
+            send(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).put(18).put(1).putShort(0).putInt(width).array())
             lastRateSentUs = now
         }
         // On a congested link packets are late, not lost: every timer leaves room for the queue.

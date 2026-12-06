@@ -14,6 +14,8 @@
 //!   (n = 0: resend the whole frame). The host keeps the last HISTORY frames' packets and resends them
 //!   unchanged, so t_sent_us stays the original send time and a repaired frame shows its real delay.
 //! BITRATE, phone -> host: 0 u8 type = 8  1 u8 version  2 u16 reserved  4 u32 kbps (encoder target)
+//! RESOLUTION, phone -> host: 0 u8 type = 18  1 u8 version  2 u16 reserved  4 u32 max width in pixels (the helper is restarted when it
+//!   differs from the current one: picture pauses ~1-2 s; height follows the screen's aspect ratio)
 //! ACK, phone -> host: 0 u8 type = 9  1 u8 version  2 u16 reserved  4 u32 frame_id (fed to the decoder)
 //! KEYFRAME request (main.rs) byte 2 bit0 = the decoder still holds acknowledged frames, so an LTR refresh
 //! will do (Mac helper; a keyframe if nothing was acknowledged).
@@ -25,9 +27,10 @@
 
 use std::io::{BufReader, Read, Write};
 use std::net::{SocketAddr, UdpSocket};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -56,6 +59,11 @@ pub struct Video {
     pacer: Option<Mutex<Pacer>>,
     link: Option<Mutex<Link>>,
     pub bitrate_kbps: AtomicU32,
+    bin: String,
+    child: Mutex<Option<Child>>,
+    width: AtomicU32,
+    helper_gen: AtomicU32, // bumped per helper start: an old sender thread ending is not news
+    restarted: Mutex<Instant>,
 }
 
 /// GR_DROP=<percent>: throw away that share of video packets (retransmits too) at random, to test recovery.
@@ -212,6 +220,11 @@ pub fn start(sock: UdpSocket) -> Option<Arc<Video>> {
         pacer: None,
         link: std::env::var("GR_RATE").ok().and_then(|s| s.parse().ok()).map(|mbps| Mutex::new(Link::new(sock.try_clone().unwrap(), mbps))),
         bitrate_kbps: AtomicU32::new(std::env::args().nth(4).and_then(|s| s.parse::<u32>().ok()).unwrap_or(20) * 1000),
+        bin,
+        width: AtomicU32::new(std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1280)),
+        helper_gen: AtomicU32::new(0),
+        restarted: Mutex::new(Instant::now() - Duration::from_secs(60)),
+        child: Mutex::new(None),
         sock,
     });
     let video = start_pacer(video);
@@ -220,13 +233,56 @@ pub fn start(sock: UdpSocket) -> Option<Arc<Video>> {
         eprintln!("video: dropping {pct}% of video packets (GR_DROP)");
     }
     let stdout = child.stdout.take().unwrap();
+    *video.child.lock().unwrap() = Some(child);
+    spawn_sender(&video, stdout);
+    Some(video)
+}
+
+fn spawn_sender(video: &Arc<Video>, stdout: std::process::ChildStdout) {
     let v = video.clone();
+    let helper_gen = v.helper_gen.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         sender(stdout, &v);
-        eprintln!("video: capture helper exited");
-        let _ = child.wait();
+        if v.helper_gen.load(Ordering::SeqCst) == helper_gen {
+            eprintln!("video: capture helper exited");
+        }
     });
-    Some(video)
+}
+
+impl Video {
+    /// The phone asked for another stream width: restart the helper with it (once per 3 s, 640..3840, even).
+    pub fn set_width(self: &Arc<Self>, w: u32) {
+        let w = w.clamp(640, 3840) & !1;
+        let mut last = self.restarted.lock().unwrap();
+        if w == self.width.load(Ordering::Relaxed) || last.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        *last = Instant::now();
+        eprintln!("video: restarting the capture helper at {w} px wide");
+        self.width.store(w, Ordering::Relaxed);
+        if let Some(mut old) = self.child.lock().unwrap().take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let fps = args.get(1).cloned().unwrap_or_else(|| "60".into());
+        let mbps = (self.bitrate_kbps.load(Ordering::Relaxed) / 1000).max(1);
+        let spawned = Command::new(&self.bin)
+            .args([w.to_string(), fps, mbps.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn();
+        let Ok(mut child) = spawned else {
+            eprintln!("video: cannot restart the capture helper");
+            return;
+        };
+        self.history.lock().unwrap().clear();
+        self.ltr.lock().unwrap().clear();
+        *self.helper_stdin.lock().unwrap() = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        *self.child.lock().unwrap() = Some(child);
+        spawn_sender(self, stdout);
+    }
 }
 
 /// Windows: capture.exe, built next to server.exe from src/bin/capture.

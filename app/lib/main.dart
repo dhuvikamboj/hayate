@@ -406,6 +406,7 @@ class _ControllerPageState extends State<ControllerPage> {
     'adaptive': _cfg.adaptive,
     'audio': _cfg.audio,
     'video': _cfg.video,
+    'width': _cfg.width,
     'keepAwake': _cfg.keepAwake,
   });
 

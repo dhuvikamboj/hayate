@@ -45,6 +45,7 @@ const TYPE_PONG: u8 = 6;
 pub const TYPE_NACK: u8 = 7;
 pub const TYPE_BITRATE: u8 = 8;
 pub const TYPE_ACK: u8 = 9;
+pub const TYPE_RESOLUTION: u8 = 18;
 pub const TYPE_AUDIO: u8 = 10;
 const TYPE_DISCOVER: u8 = 11;
 const TYPE_HOST: u8 = 12;
@@ -262,6 +263,10 @@ fn main() {
                     if !no_abr {
                         v.set_bitrate(u32::from_le_bytes(msg[4..8].try_into().unwrap()));
                     }
+                    continue;
+                }
+                (Some(&TYPE_RESOLUTION), Some(v)) if msg.len() == 8 => {
+                    v.set_width(u32::from_le_bytes(msg[4..8].try_into().unwrap()));
                     continue;
                 }
                 (Some(&TYPE_ACK), Some(v)) if msg.len() == 8 => {
