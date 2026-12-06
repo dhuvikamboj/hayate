@@ -335,8 +335,10 @@ unsafe fn encoder(device: &ID3D11Device, luid: windows::Win32::Foundation::LUID,
         // Before the media types: some encoders only read these at configuration time.
         let api: Option<ICodecAPI> = mft.cast().ok();
         if let Some(api) = &api {
-            let set: [(GUID, VARIANT, &str); 5] = [
+            let set: [(GUID, VARIANT, &str); 7] = [
                 (CODECAPI_AVLowLatencyMode, true.into(), "low latency"),
+                (CODECAPI_AVEncCommonRealTime, true.into(), "real time"),
+                (CODECAPI_AVEncCommonQualityVsSpeed, 0u32.into(), "fastest preset"),
                 (CODECAPI_AVEncCommonRateControlMode, (eAVEncCommonRateControlMode_CBR.0 as u32).into(), "CBR"),
                 (CODECAPI_AVEncCommonMeanBitRate, bitrate.into(), "bitrate"),
                 (CODECAPI_AVEncMPVDefaultBPictureCount, 0u32.into(), "no B-frames"),
