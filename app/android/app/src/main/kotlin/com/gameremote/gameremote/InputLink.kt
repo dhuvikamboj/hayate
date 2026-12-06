@@ -59,7 +59,9 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     // Layout, rebuilt when the window size changes.
     private var lw = 0f; private var lh = 0f
     private var btns = emptyList<Btn>()
-    private var stickR = 0f
+    private var stickRs = floatArrayOf(0f, 0f) // ring radius per stick (before stickScale)
+    private var stickOn = booleanArrayOf(true, true)
+    private var custom = HashMap<String, FloatArray>() // user layout: group -> dx, dy, scale, hidden (same as lib/settings.dart)
     private var trigL = floatArrayOf(); private var trigR = floatArrayOf() // l, t, r, b: analog triggers
     private var lcx = 0f; private var lcy = 0f; private var rcx = 0f; private var rcy = 0f // fixed stick centres
     private val touches = HashMap<Int, Touch>()
@@ -78,24 +80,51 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
 
     private fun nowUs() = System.nanoTime() / 1000 // CLOCK_MONOTONIC, same as Dart's Timeline.now
 
+    /** Settings: the user's layout as JSON {"group":[dx,dy,scale,hidden]}; rebuilt on the next touch. */
+    fun setLayout(json: String) {
+        val m = HashMap<String, FloatArray>()
+        runCatching {
+            val o = org.json.JSONObject(json)
+            for (k in o.keys()) { val a = o.getJSONArray(k); m[k] = FloatArray(4) { a.getDouble(it).toFloat() } }
+        }
+        custom = m; lw = 0f
+    }
+
     private fun layout(w: Float, h: Float) {
         if (w == lw && h == lh) return
         lw = w; lh = h
-        stickR = 0.16f * h
+        fun cu(g: String) = custom[g] ?: floatArrayOf(0f, 0f, 1f, 0f)
+        fun on(g: String) = cu(g)[3] == 0f
+        // one button of group g (anchor ax,ay): moved by the group's offset and scaled about the anchor, like Layout in lib/main.dart
+        fun btn(g: String, mask: Int, ax: Float, ay: Float, x: Float, y: Float, r: Float): Btn? {
+            val c = cu(g); if (c[3] != 0f) return null
+            return Btn(mask, ax + c[0] * w + (x - ax) * c[2], ay + c[1] * h + (y - ay) * c[2], r * c[2])
+        }
+        fun one(g: String, mask: Int, x: Float, y: Float, r: Float) = btn(g, mask, x, y, x, y, r)
+        fun trig(g: String, l: Float, t: Float, r: Float, b: Float): FloatArray {
+            val c = cu(g); if (c[3] != 0f) return floatArrayOf(0f, 0f, 0f, 0f)
+            val cx = (l + r) / 2 + c[0] * w; val cy = (t + b) / 2 + c[1] * h; val hw = (r - l) / 2 * c[2]; val hh = (b - t) / 2 * c[2]
+            return floatArrayOf(cx - hw, cy - hh, cx + hw, cy + hh)
+        }
+        val ls = cu("ls"); val rs = cu("rs")
+        stickRs = floatArrayOf(0.16f * h * ls[2], 0.16f * h * rs[2])
+        stickOn = booleanArrayOf(on("ls"), on("rs"))
+        lcx = 0.36f * h + ls[0] * w; lcy = 0.68f * h + ls[1] * h; rcx = 0.60f * w + rs[0] * w; rcy = 0.70f * h + rs[1] * h
         val ax = w - 0.28f * h; val ay = 0.62f * h; val d = 0.16f * h; val br = 0.085f * h
         val px = 0.38f * w; val py = 0.70f * h; val dd = 0.12f * h; val dr = 0.065f * h
         val top = 0.12f * h
-        lcx = 0.36f * h; lcy = 0.68f * h; rcx = 0.60f * w; rcy = 0.70f * h
-        btns = listOf(
-            Btn(0x8000, ax, ay - d, br), Btn(0x1000, ax, ay + d, br), Btn(0x4000, ax - d, ay, br), Btn(0x2000, ax + d, ay, br),
-            Btn(0x0001, px, py - dd, dr), Btn(0x0002, px, py + dd, dr), Btn(0x0004, px - dd, py, dr), Btn(0x0008, px + dd, py, dr),
-            Btn(0x0100, 0.36f * h, top, 0.09f * h), Btn(0x0200, w - 0.36f * h, top, 0.09f * h),
-            Btn(0x0020, w / 2 - 0.14f * h, top, 0.06f * h), Btn(0x0010, w / 2 + 0.14f * h, top, 0.06f * h),
-            Btn(0x0400, w / 2, 0.30f * h, 0.05f * h), // Guide
-            Btn(0x0040, lcx, lcy - 0.25f * h, 0.045f * h), Btn(0x0080, rcx, rcy - 0.25f * h, 0.045f * h), // L3, R3
+        btns = listOfNotNull(
+            btn("abxy", 0x8000, ax, ay, ax, ay - d, br), btn("abxy", 0x1000, ax, ay, ax, ay + d, br),
+            btn("abxy", 0x4000, ax, ay, ax - d, ay, br), btn("abxy", 0x2000, ax, ay, ax + d, ay, br),
+            btn("dpad", 0x0001, px, py, px, py - dd, dr), btn("dpad", 0x0002, px, py, px, py + dd, dr),
+            btn("dpad", 0x0004, px, py, px - dd, py, dr), btn("dpad", 0x0008, px, py, px + dd, py, dr),
+            one("lb", 0x0100, 0.36f * h, top, 0.09f * h), one("rb", 0x0200, w - 0.36f * h, top, 0.09f * h),
+            one("back", 0x0020, w / 2 - 0.14f * h, top, 0.06f * h), one("start", 0x0010, w / 2 + 0.14f * h, top, 0.06f * h),
+            one("guide", 0x0400, w / 2, 0.30f * h, 0.05f * h),
+            one("l3", 0x0040, 0.36f * h, 0.68f * h - 0.25f * h, 0.045f * h), one("r3", 0x0080, 0.60f * w, 0.70f * h - 0.25f * h, 0.045f * h),
         )
-        trigL = floatArrayOf(0.03f * h, 0f, 0.21f * h, 0.36f * h)
-        trigR = floatArrayOf(w - 0.21f * h, 0f, w - 0.03f * h, 0.36f * h)
+        trigL = trig("lt", 0.03f * h, 0f, 0.21f * h, 0.36f * h)
+        trigR = trig("rt", w - 0.21f * h, 0f, w - 0.03f * h, 0.36f * h)
     }
 
     /** 0..255; the bottom 15% of the trigger is full pull. Same formula as Layout.trigValue in lib/main.dart. */
@@ -103,10 +132,9 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
 
     /** 0 left, 1 right, -1 none: a touch may start up to 1.5 rings from a stick's centre. */
     private fun stickAt(x: Float, y: Float): Int {
-        val reach = stickR * stickScale * 1.5f
         return when {
-            hypot(x - lcx, y - lcy) <= reach -> 0
-            hypot(x - rcx, y - rcy) <= reach -> 1
+            stickOn[0] && hypot(x - lcx, y - lcy) <= stickRs[0] * stickScale * 1.5f -> 0
+            stickOn[1] && hypot(x - rcx, y - rcy) <= stickRs[1] * stickScale * 1.5f -> 1
             else -> -1
         }
     }
@@ -151,7 +179,8 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
             b = b or (t.btn?.mask ?: 0)
             if (t.trig == 0) nlt = maxOf(nlt, trigValue(trigL, t.y)) else if (t.trig == 1) nrt = maxOf(nrt, trigValue(trigR, t.y))
             if (t.stick >= 0) {
-                var vx = (t.x - t.ox) / (stickR * stickScale); var vy = (t.y - t.oy) / (stickR * stickScale)
+                val sr = stickRs[t.stick] * stickScale
+                var vx = (t.x - t.ox) / sr; var vy = (t.y - t.oy) / sr
                 val dist = hypot(vx, vy)
                 if (dist > 1) { vx /= dist; vy /= dist }
                 val dz = deadzone

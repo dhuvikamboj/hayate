@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// User settings, persisted. Read once at start; the in-game menu edits and saves them.
@@ -29,6 +31,8 @@ class Settings {
       1280; // stream width in pixels (the host keeps the screen's aspect ratio)
   bool video = true; // off: controller only, no picture
   bool keepAwake = true;
+  Map<String, List<double>> padLayout =
+      {}; // group -> [dx, dy, scale, hidden]; empty = default layout
   Map<String, String> pins = {}; // "ip:port" -> PIN
   List<String> hosts = []; // most recent first, "ip[:port]"
 
@@ -58,6 +62,7 @@ class Settings {
       ..width = p.getInt('width') ?? 1280
       ..video = p.getBool('video') ?? true
       ..keepAwake = p.getBool('keepAwake') ?? true
+      ..padLayout = _decode(p.getString('padLayout'))
       ..pins = {
         for (final e in p.getStringList('pins') ?? <String>[])
           e.split('=').first: e.split('=').skip(1).join('='),
@@ -92,6 +97,7 @@ class Settings {
     await p.setInt('width', width);
     await p.setBool('video', video);
     await p.setBool('keepAwake', keepAwake);
+    await p.setString('padLayout', padLayoutJson);
     await p.setStringList('hosts', hosts);
     await p.setStringList('pins', [
       for (final e in pins.entries) '${e.key}=${e.value}',
@@ -124,6 +130,21 @@ class Settings {
     width = d.width;
     video = d.video;
     keepAwake = d.keepAwake;
+  }
+
+  String get padLayoutJson => jsonEncode(padLayout);
+
+  static Map<String, List<double>> _decode(String? j) {
+    try {
+      return {
+        for (final e in (jsonDecode(j ?? '{}') as Map).entries)
+          e.key as String: [
+            for (final v in e.value as List) (v as num).toDouble(),
+          ],
+      };
+    } catch (_) {
+      return {};
+    }
   }
 
   void remember(String host) {

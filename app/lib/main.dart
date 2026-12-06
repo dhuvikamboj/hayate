@@ -295,56 +295,116 @@ class _ConnectPageState extends State<ConnectPage> {
 // ---------- layout ----------
 
 class Btn {
-  Btn(this.label, this.mask, this.c, this.r);
+  Btn(this.label, this.mask, this.c, this.r, [this.group = '']);
   final String label;
   final int mask;
   final Offset c;
   final double r;
+  final String group;
 }
 
+/// A user-placeable piece of the pad: [dx], [dy] = move as a fraction of the screen width/height, [scale] = size,
+/// [hidden] = not drawn and not touchable. Saved as JSON; InputLink.kt applies the same transform.
+const kPadGroups = {
+  'ls': 'Left stick',
+  'rs': 'Right stick',
+  'abxy': 'A B X Y',
+  'dpad': 'D-pad',
+  'lt': 'LT',
+  'rt': 'RT',
+  'lb': 'LB',
+  'rb': 'RB',
+  'back': 'Back',
+  'start': 'Start',
+  'guide': 'Guide',
+  'l3': 'L3',
+  'r3': 'R3',
+};
+const kPadDefault = [0.0, 0.0, 1.0, 0.0]; // dx, dy, scale, hidden (1 = hidden)
+
 class Layout {
-  Layout(Size s, [double stickScale = 1]) {
+  /// [custom]: group -> [dx, dy, scale, hidden]. [editing]: hidden groups are kept so they can be put back.
+  Layout(
+    Size s, [
+    double stickScale = 1,
+    Map<String, List<double>> custom = const {},
+    bool editing = false,
+  ]) {
     final w = s.width, h = s.height;
-    stickR =
-        0.16 *
-        h *
-        stickScale; // ring radius = thumb travel (Kotlin: stickR * stickScale, same product)
-    leftC = Offset(0.36 * h, 0.68 * h);
-    rightC = Offset(0.60 * w, 0.70 * h);
+    List<double> cu(String g) => custom[g] ?? kPadDefault;
+    bool shown(String g) => cu(g)[3] == 0;
+    void grow(String g, Rect r) =>
+        bounds[g] = bounds[g]?.expandToInclude(r) ?? r;
+    // one button of group g, default place p, group anchor a
+    void add(String g, String n, int mask, Offset a, Offset p, double r) {
+      final c = cu(g);
+      final q = a + Offset(c[0] * w, c[1] * h) + (p - a) * c[2];
+      grow(g, Rect.fromCircle(center: q, radius: r * c[2]));
+      if (!shown(g)) hidden.add(g);
+      if (shown(g) || editing) buttons.add(Btn(n, mask, q, r * c[2], g));
+    }
+
+    Offset moved(String g, Offset p) => p + Offset(cu(g)[0] * w, cu(g)[1] * h);
+    final lc = cu('ls'), rc = cu('rs');
+    leftC = moved('ls', Offset(0.36 * h, 0.68 * h));
+    rightC = moved('rs', Offset(0.60 * w, 0.70 * h));
+    stickRs = [0.16 * h * stickScale * lc[2], 0.16 * h * stickScale * rc[2]];
+    leftOn =
+        shown('ls') ||
+        editing; // ring radius = thumb travel (Kotlin: same product)
+    rightOn = shown('rs') || editing;
+    grow('ls', Rect.fromCircle(center: leftC, radius: stickRs[0]));
+    grow('rs', Rect.fromCircle(center: rightC, radius: stickRs[1]));
+    if (!shown('ls')) hidden.add('ls');
+    if (!shown('rs')) hidden.add('rs');
+
     final abxy = Offset(w - 0.28 * h, 0.62 * h), d = 0.16 * h, br = 0.085 * h;
     final dpad = Offset(0.38 * w, 0.70 * h), dd = 0.12 * h, dr = 0.065 * h;
     final top = 0.12 * h;
-    buttons = [
-      Btn('Y', 0x8000, abxy + Offset(0, -d), br),
-      Btn('A', 0x1000, abxy + Offset(0, d), br),
-      Btn('X', 0x4000, abxy + Offset(-d, 0), br),
-      Btn('B', 0x2000, abxy + Offset(d, 0), br),
-      Btn('UP', 0x0001, dpad + Offset(0, -dd), dr),
-      Btn('DOWN', 0x0002, dpad + Offset(0, dd), dr),
-      Btn('LEFT', 0x0004, dpad + Offset(-dd, 0), dr),
-      Btn('RIGHT', 0x0008, dpad + Offset(dd, 0), dr),
-      Btn('LB', 0x0100, Offset(0.36 * h, top), 0.09 * h),
-      Btn('RB', 0x0200, Offset(w - 0.36 * h, top), 0.09 * h),
-      Btn('BACK', 0x0020, Offset(w / 2 - 0.14 * h, top), 0.06 * h), // Back
-      Btn('START', 0x0010, Offset(w / 2 + 0.14 * h, top), 0.06 * h), // Start
-      Btn('GUIDE', 0x0400, Offset(w / 2, 0.30 * h), 0.05 * h), // Xbox button
-      Btn(
-        'L3',
-        0x0040,
-        leftC + Offset(0, -0.25 * h),
-        0.045 * h,
-      ), // stick clicks
-      Btn('R3', 0x0080, rightC + Offset(0, -0.25 * h), 0.045 * h),
-    ];
-    trigL = Rect.fromLTRB(0.03 * h, 0, 0.21 * h, 0.36 * h);
-    trigR = Rect.fromLTRB(w - 0.21 * h, 0, w - 0.03 * h, 0.36 * h);
+    add('abxy', 'Y', 0x8000, abxy, abxy + Offset(0, -d), br);
+    add('abxy', 'A', 0x1000, abxy, abxy + Offset(0, d), br);
+    add('abxy', 'X', 0x4000, abxy, abxy + Offset(-d, 0), br);
+    add('abxy', 'B', 0x2000, abxy, abxy + Offset(d, 0), br);
+    add('dpad', 'UP', 0x0001, dpad, dpad + Offset(0, -dd), dr);
+    add('dpad', 'DOWN', 0x0002, dpad, dpad + Offset(0, dd), dr);
+    add('dpad', 'LEFT', 0x0004, dpad, dpad + Offset(-dd, 0), dr);
+    add('dpad', 'RIGHT', 0x0008, dpad, dpad + Offset(dd, 0), dr);
+    void one(String g, String n, int mask, Offset p, double r) =>
+        add(g, n, mask, p, p, r);
+    one('lb', 'LB', 0x0100, Offset(0.36 * h, top), 0.09 * h);
+    one('rb', 'RB', 0x0200, Offset(w - 0.36 * h, top), 0.09 * h);
+    one('back', 'BACK', 0x0020, Offset(w / 2 - 0.14 * h, top), 0.06 * h);
+    one('start', 'START', 0x0010, Offset(w / 2 + 0.14 * h, top), 0.06 * h);
+    one('guide', 'GUIDE', 0x0400, Offset(w / 2, 0.30 * h), 0.05 * h);
+    one('l3', 'L3', 0x0040, Offset(0.36 * h, 0.68 * h - 0.25 * h), 0.045 * h);
+    one('r3', 'R3', 0x0080, Offset(0.60 * w, 0.70 * h - 0.25 * h), 0.045 * h);
+
+    Rect trig(String g, Rect r) {
+      final c = cu(g);
+      final k = r.center + Offset(c[0] * w, c[1] * h);
+      final q = Rect.fromCenter(
+        center: k,
+        width: r.width * c[2],
+        height: r.height * c[2],
+      );
+      bounds[g] = q;
+      if (!shown(g)) hidden.add(g);
+      return shown(g) || editing ? q : Rect.zero;
+    }
+
+    trigL = trig('lt', Rect.fromLTRB(0.03 * h, 0, 0.21 * h, 0.36 * h));
+    trigR = trig('rt', Rect.fromLTRB(w - 0.21 * h, 0, w - 0.03 * h, 0.36 * h));
   }
 
-  late final List<Btn> buttons;
+  final bounds =
+      <String, Rect>{}; // every group's box, hidden or not (for the editor)
+  final hidden = <String>{};
+  late final List<Btn> buttons = [];
   late final Rect trigL,
       trigR; // analog triggers: how far down the finger is = how far pulled
   late final Offset leftC, rightC; // fixed stick centres
-  late final double stickR;
+  late final List<double> stickRs; // ring radius per stick = thumb travel
+  late final bool leftOn, rightOn;
 
   Btn? hit(Offset p) {
     for (final b in buttons) {
@@ -356,8 +416,8 @@ class Layout {
 
   /// 0 = left stick, 1 = right stick, null = not on a stick (touch may start up to 1.5 rings away)
   int? stickAt(Offset p) {
-    if ((p - leftC).distance <= stickR * 1.5) return 0;
-    if ((p - rightC).distance <= stickR * 1.5) return 1;
+    if (leftOn && (p - leftC).distance <= stickRs[0] * 1.5) return 0;
+    if (rightOn && (p - rightC).distance <= stickRs[1] * 1.5) return 1;
     return null;
   }
 
@@ -404,12 +464,129 @@ class _ControllerPageState extends State<ControllerPage> {
       ? Link(widget.host, widget.port)
       : (Link(widget.host, widget.port)..start());
   final _touches = <int, _Touch>{};
+
+  List<double> _grp(String g) => _cfg.padLayout[g] ?? [...kPadDefault];
+  void _setGrp(String g, List<double> v) {
+    final same = v[0] == 0 && v[1] == 0 && v[2] == 1 && v[3] == 0;
+    if (same) {
+      _cfg.padLayout.remove(g);
+    } else {
+      _cfg.padLayout[g] = v;
+    }
+  }
+
+  void _setEdit(bool on) {
+    setState(() {
+      _edit = on;
+      _sel = null;
+      _menu = false;
+    });
+    if (!on) _cfg.save();
+    _push(); // touches stay off while editing, and the new layout goes to Kotlin
+  }
+
+  // Editor: drag a control to move it; the bar at the bottom sizes, hides or resets it.
+  Widget _editor(BoxConstraints box) {
+    final l = _layout!;
+    final g = _sel;
+    final v = g == null ? null : _grp(g);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanDown: (d) {
+              String? best;
+              double area = double.infinity;
+              for (final e in l.bounds.entries) {
+                final r = e.value.inflate(10);
+                if (r.contains(d.localPosition) && r.width * r.height < area) {
+                  best = e.key;
+                  area = r.width * r.height;
+                }
+              }
+              if (best != null) setState(() => _sel = best);
+            },
+            onPanUpdate: (d) {
+              final g = _sel;
+              if (g == null) return;
+              final v = _grp(g);
+              final c = l.bounds[g]!.center + d.delta;
+              if (c.dx < 0 ||
+                  c.dy < 0 ||
+                  c.dx > box.maxWidth ||
+                  c.dy > box.maxHeight)
+                return;
+              v[0] += d.delta.dx / box.maxWidth;
+              v[1] += d.delta.dy / box.maxHeight;
+              setState(() => _setGrp(g, v));
+            },
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            color: const Color(0xEE1E2330),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 110,
+                  child: Text(
+                    g == null ? 'Tap a control' : kPadGroups[g]!,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (v != null) ...[
+                  const Text('Size'),
+                  Expanded(
+                    child: Slider(
+                      value: v[2].clamp(0.5, 2.0),
+                      min: 0.5,
+                      max: 2.0,
+                      onChanged: (x) =>
+                          setState(() => _setGrp(g!, [v[0], v[1], x, v[3]])),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(
+                      () => _setGrp(g!, [v[0], v[1], v[2], v[3] == 0 ? 1 : 0]),
+                    ),
+                    child: Text(v[3] == 0 ? 'Hide' : 'Show'),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _cfg.padLayout.remove(g)),
+                    child: const Text('Reset it'),
+                  ),
+                ] else
+                  const Spacer(),
+                TextButton(
+                  onPressed: () => setState(() => _cfg.padLayout.clear()),
+                  child: const Text('Reset all'),
+                ),
+                FilledButton(
+                  onPressed: () => _setEdit(false),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   final _next = PadState();
   Layout? _layout;
   String _stats = 'connecting…';
   String _videoStats = '';
   late final Timer _statsTimer;
   bool _menu = false;
+  bool _edit =
+      false; // layout editor: touches move the controls instead of playing them
+  String? _sel; // group being edited
   Settings get _cfg => widget.settings;
 
   @override
@@ -449,7 +626,7 @@ class _ControllerPageState extends State<ControllerPage> {
   void _push() => _video.invokeMethod('settings', {
     'deadzone': _cfg.deadzone,
     'stickScale': _cfg.stickSize,
-    'enabled': !_menu,
+    'enabled': !_menu && !_edit,
     'gyroMode': _cfg.gyroMode,
     'gyroSens': _cfg.gyroSens,
     'maxKbps': _cfg.maxMbps * 1000,
@@ -466,6 +643,7 @@ class _ControllerPageState extends State<ControllerPage> {
     'keepAwake': _cfg.keepAwake,
     'rumble': _cfg.rumble,
     'rumbleStrength': _cfg.rumbleStrength,
+    'padLayout': _cfg.padLayoutJson,
   });
 
   void _setMenu(bool open) {
@@ -480,7 +658,7 @@ class _ControllerPageState extends State<ControllerPage> {
   }
 
   void _down(PointerDownEvent e) {
-    if (_menu) return;
+    if (_menu || _edit) return;
     final l = _layout!, p = e.localPosition;
     final b = l.hit(p);
     final trig = b != null
@@ -507,7 +685,7 @@ class _ControllerPageState extends State<ControllerPage> {
   }
 
   void _move(PointerMoveEvent e) {
-    if (_menu) return;
+    if (_menu || _edit) return;
     final t = _touches[e.pointer];
     if (t == null) return;
     t.pos = e.localPosition;
@@ -540,7 +718,7 @@ class _ControllerPageState extends State<ControllerPage> {
         }
       }
       if (t.stick != null) {
-        var v = (t.pos - t.origin) / _layout!.stickR;
+        var v = (t.pos - t.origin) / _layout!.stickRs[t.stick!];
         if (v.distance > 1) v = v / v.distance;
         final dz = _cfg.deadzone, d = v.distance;
         if (dz > 0 && d > 0)
@@ -647,6 +825,14 @@ class _ControllerPageState extends State<ControllerPage> {
                         ),
                       ),
                     ],
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _setEdit(true),
+                      icon: const Icon(Icons.open_with),
+                      label: const Text('Edit controls layout'),
+                    ),
                   ),
                   Flexible(
                     child: SingleChildScrollView(
@@ -773,7 +959,7 @@ class _ControllerPageState extends State<ControllerPage> {
     backgroundColor: Colors.transparent,
     body: LayoutBuilder(
       builder: (context, box) {
-        _layout = Layout(box.biggest, _cfg.stickSize);
+        _layout = Layout(box.biggest, _cfg.stickSize, _cfg.padLayout, _edit);
         return Stack(
           children: [
             Listener(
@@ -788,9 +974,12 @@ class _ControllerPageState extends State<ControllerPage> {
                   _layout!,
                   _touches.values.toList(),
                   _cfg.opacity,
+                  _edit ? _sel : null,
+                  _edit,
                 ),
               ),
             ),
+            if (_edit) _editor(box),
             if (_cfg.showStats)
               Positioned(
                 top: 0.24 * box.maxHeight,
@@ -862,7 +1051,9 @@ class _ControllerPageState extends State<ControllerPage> {
 }
 
 class _PadPainter extends CustomPainter {
-  _PadPainter(this.l, this.touches, this.opacity);
+  _PadPainter(this.l, this.touches, this.opacity, this.sel, this.editing);
+  final String? sel;
+  final bool editing;
   final Layout l;
   final List<_Touch> touches;
   final double opacity;
@@ -877,11 +1068,14 @@ class _PadPainter extends CustomPainter {
   @override
   void paint(Canvas c, Size s) {
     final pressed = {for (final t in touches) t.btn};
+    var fade = 1.0; // hidden groups, shown dim in the editor
     Color a(Color x, double k) =>
-        x.withValues(alpha: (k * opacity).clamp(0, 1));
+        x.withValues(alpha: (k * opacity * fade).clamp(0, 1));
     // analog triggers: a pill that fills from the top as the finger pulls down
     for (final i in [0, 1]) {
       final r = i == 0 ? l.trigL : l.trigR;
+      if (r == Rect.zero) continue;
+      fade = l.hidden.contains(i == 0 ? 'lt' : 'rt') ? 0.3 : 1;
       var v = 0;
       for (final t in touches.where((t) => t.trig == i)) {
         v = math.max(v, Layout.trigValue(r, t.pos.dy));
@@ -925,11 +1119,13 @@ class _PadPainter extends CustomPainter {
 
     // fixed sticks: a ring that stays put, the knob follows the thumb
     for (final i in [0, 1]) {
-      final centre = i == 0 ? l.leftC : l.rightC;
-      c.drawCircle(centre, l.stickR, Paint()..color = a(Colors.white, 0.07));
+      if (!(i == 0 ? l.leftOn : l.rightOn)) continue;
+      fade = l.hidden.contains(i == 0 ? 'ls' : 'rs') ? 0.3 : 1;
+      final centre = i == 0 ? l.leftC : l.rightC, sr = l.stickRs[i];
+      c.drawCircle(centre, sr, Paint()..color = a(Colors.white, 0.07));
       c.drawCircle(
         centre,
-        l.stickR,
+        sr,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2
@@ -938,9 +1134,9 @@ class _PadPainter extends CustomPainter {
       var v = Offset.zero;
       for (final t in touches.where((t) => t.stick == i)) {
         v = t.pos - t.origin;
-        v = v.distance > l.stickR ? v / v.distance * l.stickR : v;
+        v = v.distance > sr ? v / v.distance * sr : v;
       }
-      final thumb = centre + v, tr = l.stickR * 0.4;
+      final thumb = centre + v, tr = sr * 0.4;
       c.drawCircle(
         thumb,
         tr,
@@ -952,6 +1148,7 @@ class _PadPainter extends CustomPainter {
     }
 
     for (final b in l.buttons) {
+      fade = l.hidden.contains(b.group) ? 0.3 : 1;
       final down = pressed.contains(b);
       final base = _face[b.label] ?? Colors.white;
       final r = down ? b.r * 0.94 : b.r; // slight shrink while held
@@ -1048,6 +1245,20 @@ class _PadPainter extends CustomPainter {
             textDirection: TextDirection.ltr,
           )..layout();
           tp.paint(c, b.c - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
+    if (editing) {
+      for (final e in l.bounds.entries) {
+        c.drawRRect(
+          RRect.fromRectAndRadius(
+            e.value.inflate(6),
+            const Radius.circular(10),
+          ),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = e.key == sel ? 3 : 1
+            ..color = e.key == sel ? Colors.amber : Colors.white38,
+        );
       }
     }
   }

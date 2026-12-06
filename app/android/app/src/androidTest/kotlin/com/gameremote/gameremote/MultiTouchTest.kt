@@ -124,6 +124,16 @@ class MultiTouchTest {
         down(0, Pair(lc.first + 400f, lc.second)); p = pad(); check("finger 2.3 rings away does not grab the stick", p.lx == 0, p); releaseAll()
         down(0, rc); move(0, Pair(rc.first + 500f, rc.second)); p = pad(); check("right stick clamps at full deflection", p.rx == 32767 && p.ry == 0, p); releaseAll()
         p = pad(); check("all released -> neutral", p == Pad(0, 0, 0, 0, 0, 0, 0), p)
+
+        // custom layout: A B X Y group moved up 0.1 of the height and doubled; D-pad hidden; L3 enlarged
+        link.setLayout("""{"abxy":[0,-0.1,2,0],"dpad":[0,0,1,1],"l3":[0,0,2,0]}""")
+        val ay2 = ay - 0.1f * h; val d2 = d * 2
+        down(0, px(ax, ay2 + d2)); p = pad(); check("custom: moved+scaled A hit at new place", p.b == 0x1000, p); releaseAll()
+        down(0, Y); p = pad(); check("custom: old Y place is empty now", p.b == 0, p); releaseAll()
+        down(0, UP); p = pad(); check("custom: hidden D-pad ignores touch", p.b == 0, p); releaseAll()
+        down(0, px(0.36f * h + 0.08f * h, 0.68f * h - 0.25f * h)); p = pad(); check("custom: enlarged L3 reaches farther", p.b == 0x0040, p); releaseAll()
+        link.setLayout("{}")
+        down(0, UP); p = pad(); check("custom reset: D-pad back", p.b == 0x0001, p); releaseAll()
         link.stop()
         assertTrue("failed: $failures", failures.isEmpty())
     }
