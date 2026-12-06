@@ -72,6 +72,20 @@ class VideoReceiver(
 
     @Volatile private var width = 1280 // max stream width asked of the host (RESOLUTION, resent with the bitrate)
 
+    // Streaming tweaks from the Settings screen.
+    @Volatile private var ltrOn = true // off: never ACK LTR frames, so recovery is always a keyframe
+    @Volatile private var maxNacks = 4 // 0 = no retransmit requests
+    @Volatile private var giveUpUs = 50_000L
+    @Volatile private var lowLatency = true // applies when the decoder is created (connect, size change)
+
+    fun tune(ltr: Boolean, nack: Boolean, giveUpMs: Int, lowLat: Boolean, audioExtraMs: Int) {
+        ltrOn = ltr
+        maxNacks = if (nack) MAX_NACKS else 0
+        giveUpUs = giveUpMs * 1000L
+        lowLatency = lowLat
+        audio.extraMs = audioExtraMs
+    }
+
     fun configure(maxKbps: Int, minKbps: Int, adaptive: Boolean, audio: Boolean, video: Boolean, widthPx: Int) {
         width = widthPx
         if (video) rate.configure(maxKbps, minKbps, adaptive) else rate.configure(500, 500, false)
@@ -258,7 +272,7 @@ class VideoReceiver(
                 requestKey(now, broken = false)
             }
             val refreshReady = next != null && refreshOk && partial.values.any { it.complete && it.refresh && it.id - next.id > 0 }
-            if (next != null && (refreshReady || now - next.firstUs > GIVE_UP_US + 2 * q)) {
+            if (next != null && (refreshReady || now - next.firstUs > giveUpUs + 2 * q)) {
                 synchronized(lock) { stats.gaveUp++ }
                 if (brokenSinceUs == 0L) brokenSinceUs = next.firstUs
                 needKey = true
@@ -268,7 +282,7 @@ class VideoReceiver(
         }
         val retryUs = maxOf(4_000L, 2 * syncRttUs + q)
         for (f in partial.values) {
-            if (f.complete || f.nacks >= MAX_NACKS || now - f.lastNackUs < retryUs) continue
+            if (f.complete || f.nacks >= maxNacks || now - f.lastNackUs < retryUs) continue
             if (needKey && !f.key && !f.refresh) continue // waiting for a recovery point: only that is worth repairing
             // Only what is evidently lost: packets arrive in order, so a hole is a loss once something sent
             // after it has arrived (a later packet of this frame, or any newer frame). The frame's tail
@@ -331,7 +345,7 @@ class VideoReceiver(
             if (inFlight.size > 120) inFlight.keys.minOrNull()?.let { inFlight.remove(it) }
         }
         c.queueInputBuffer(i, 0, f.bytes, f.id.toLong() and 0xffffffffL, 0)
-        if (f.ltr) {
+        if (f.ltr && ltrOn) {
             refreshOk = true
             send(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).put(9).put(1).putShort(0).putInt(f.id).array())
         }
@@ -347,12 +361,13 @@ class VideoReceiver(
             .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
         decoderInfo = "${c.name}${if (ll) " LL" else ""}"
         val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-            if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            if (lowLatency && Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, w * h) // room for big keyframes
             // Vendor switches for decoders that ignore the generic KEY_LOW_LATENCY
             // (same keys Moonlight uses). Only set on the matching vendor's decoder.
             when {
+                !lowLatency -> {}
                 "exynos" in name -> setInteger("vendor.rtc-ext-dec-low-latency.enable", 1)
                 "qti" in name || "qcom" in name -> {
                     setInteger("vendor.qti-ext-dec-low-latency.enable", 1)

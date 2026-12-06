@@ -21,7 +21,9 @@ class AudioPlayer {
         const val BASE_TARGET_MS = 18
         const val BASE_MAX_MS = 40
         const val MAX_BURST_MS = 30
+        const val MAX_EXTRA_MS = 60 // user's extra cushion (Settings: Audio buffer)
     }
+    @Volatile var extraMs = 0
     private var targetMs = BASE_TARGET_MS
     private var maxQueueMs = BASE_MAX_MS
 
@@ -34,7 +36,7 @@ class AudioPlayer {
     private var lastTsUs = 0L
     private var lastUnderruns = -1
     private var fadeIn = false // after a gap (underrun or drop): ramp the next packet up so the jump isn't a click
-    private val silence = ByteArray(RATE * (BASE_TARGET_MS + MAX_BURST_MS) / 1000 * 4)
+    private val silence = ByteArray(RATE * (BASE_TARGET_MS + MAX_BURST_MS + MAX_EXTRA_MS) / 1000 * 4)
 
     private val lock = Object()
     private var packets = 0
@@ -48,8 +50,8 @@ class AudioPlayer {
         val ch = b.get(2).toInt().coerceIn(1, 2)
         val seq = b.getInt(4)
         val burst = (b.get(3).toInt() and 0xff).coerceAtMost(MAX_BURST_MS)
-        targetMs = BASE_TARGET_MS + burst
-        maxQueueMs = BASE_MAX_MS + burst
+        targetMs = BASE_TARGET_MS + burst + extraMs
+        maxQueueMs = BASE_MAX_MS + burst + extraMs
         val capPhone = b.getLong(8) - offsetUs
         val bytes = len - 24
         val frames = bytes / (2 * ch)
@@ -111,7 +113,7 @@ class AudioPlayer {
                 .setSampleRate(RATE).setChannelMask(mask).build())
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(min, RATE * (BASE_MAX_MS + MAX_BURST_MS + 20) / 1000 * 2 * ch))
+            .setBufferSizeInBytes(maxOf(min, RATE * (BASE_MAX_MS + MAX_BURST_MS + MAX_EXTRA_MS + 20) / 1000 * 2 * ch))
             .build()
         t.play()
         track = t

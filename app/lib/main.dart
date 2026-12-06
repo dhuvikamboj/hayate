@@ -407,6 +407,11 @@ class _ControllerPageState extends State<ControllerPage> {
     'audio': _cfg.audio,
     'video': _cfg.video,
     'width': _cfg.width,
+    'ltr': _cfg.ltr,
+    'nack': _cfg.nack,
+    'giveUpMs': _cfg.giveUpMs,
+    'lowLatency': _cfg.lowLatency,
+    'audioExtraMs': _cfg.audioExtraMs,
     'keepAwake': _cfg.keepAwake,
   });
 

@@ -16,6 +16,13 @@ class Settings {
   int minMbps = 1; // floor
   bool adaptive = true; // off: always ask for maxMbps
   bool audio = true;
+  bool ltr =
+      true; // fast loss recovery with long-term reference frames (off: keyframes only)
+  bool nack = true; // ask the host to resend lost packets
+  int giveUpMs =
+      50; // how long a damaged frame is waited for before asking for a keyframe
+  bool lowLatency = true; // decoder low-latency mode (applies on connect)
+  int audioExtraMs = 0; // extra audio cushion
   int width =
       1280; // stream width in pixels (the host keeps the screen's aspect ratio)
   bool video = true; // off: controller only, no picture
@@ -39,6 +46,11 @@ class Settings {
       ..minMbps = p.getInt('minMbps') ?? 1
       ..adaptive = p.getBool('adaptive') ?? true
       ..audio = p.getBool('audio') ?? true
+      ..ltr = p.getBool('ltr') ?? true
+      ..nack = p.getBool('nack') ?? true
+      ..giveUpMs = p.getInt('giveUpMs') ?? 50
+      ..lowLatency = p.getBool('lowLatency') ?? true
+      ..audioExtraMs = p.getInt('audioExtraMs') ?? 0
       ..width = p.getInt('width') ?? 1280
       ..video = p.getBool('video') ?? true
       ..keepAwake = p.getBool('keepAwake') ?? true
@@ -66,6 +78,11 @@ class Settings {
     await p.setInt('minMbps', minMbps);
     await p.setBool('adaptive', adaptive);
     await p.setBool('audio', audio);
+    await p.setBool('ltr', ltr);
+    await p.setBool('nack', nack);
+    await p.setInt('giveUpMs', giveUpMs);
+    await p.setBool('lowLatency', lowLatency);
+    await p.setInt('audioExtraMs', audioExtraMs);
     await p.setInt('width', width);
     await p.setBool('video', video);
     await p.setBool('keepAwake', keepAwake);
@@ -91,6 +108,11 @@ class Settings {
     minMbps = d.minMbps;
     adaptive = d.adaptive;
     audio = d.audio;
+    ltr = d.ltr;
+    nack = d.nack;
+    giveUpMs = d.giveUpMs;
+    lowLatency = d.lowLatency;
+    audioExtraMs = d.audioExtraMs;
     width = d.width;
     video = d.video;
     keepAwake = d.keepAwake;

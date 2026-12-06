@@ -82,6 +82,10 @@ class MainActivity : FlutterActivity() {
                     receiver?.configure(
                         call.argument<Int>("maxKbps") ?: 20_000, call.argument<Int>("minKbps") ?: 1_000,
                         call.argument<Boolean>("adaptive") ?: true, call.argument<Boolean>("audio") ?: true, call.argument<Boolean>("video") ?: true, call.argument<Int>("width") ?: 1280)
+                    receiver?.tune(
+                        call.argument<Boolean>("ltr") ?: true, call.argument<Boolean>("nack") ?: true,
+                        call.argument<Int>("giveUpMs") ?: 50, call.argument<Boolean>("lowLatency") ?: true,
+                        call.argument<Int>("audioExtraMs") ?: 0)
                     if (call.argument<Boolean>("keepAwake") ?: true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     input?.let {
