@@ -41,6 +41,8 @@
 
 ## Quick start
 
+**Just want to try it?** Download the APK and the Windows host zip from the [latest release](https://github.com/dhuvikamboj/hayate/releases/latest), install the ViGEmBus driver, run `server-ui.exe`, and scan its QR from the app. The steps below build everything from source.
+
 ### 1. Run the host
 
 Windows: install the ViGEmBus driver (the project is archived, but the v1.22.0 installer is still on its releases page), then:
