@@ -24,11 +24,13 @@ class AudioPlayer {
         const val MAX_EXTRA_MS = 60 // user's extra cushion (Settings: Sound smoothing)
         const val MAX_ADAPT_MS = 60 // cushion the player adds by itself after underruns
         const val ADAPT_STEP_MS = 8 // grown per underrun
-        const val ADAPT_DECAY_US = 5_000_000L // one ms given back per 5 s without an underrun
+        const val ADAPT_QUIET_US = 5_000_000L // no underrun for this long, then...
+        const val ADAPT_DECAY_US = 500_000L // ...one ms is given back every 0.5 s (54 ms in about 30 s)
     }
     @Volatile var extraMs = 0
     private var adaptMs = 0 // grows when the track runs dry (Wi-Fi jitter), shrinks slowly while it doesn't
-    private var adaptChangedUs = 0L
+    private var adaptChangedUs = 0L // last decay step
+    private var underrunUs = 0L // last underrun
     private var burstMs = 0
     private var targetMs = BASE_TARGET_MS
     private var maxQueueMs = BASE_MAX_MS
@@ -57,7 +59,7 @@ class AudioPlayer {
         val seq = b.getInt(4)
         val burst = (b.get(3).toInt() and 0xff).coerceAtMost(MAX_BURST_MS)
         burstMs = burst
-        if (adaptMs > 0 && now - adaptChangedUs > ADAPT_DECAY_US) { adaptMs--; adaptChangedUs = now }
+        if (adaptMs > 0 && now - underrunUs > ADAPT_QUIET_US && now - adaptChangedUs > ADAPT_DECAY_US) { adaptMs--; adaptChangedUs = now }
         recalc()
         val capPhone = b.getLong(8) - offsetUs
         val bytes = len - 24
@@ -78,7 +80,7 @@ class AudioPlayer {
         var queuedUs = maxOf(0L, written - playedFrames) * 1_000_000 / RATE
         val underruns = t.underrunCount
         if (underruns != lastUnderruns || written == 0L) { // ran dry: rebuild the cushion
-            if (lastUnderruns >= 0 && underruns != lastUnderruns) { adaptMs = minOf(adaptMs + ADAPT_STEP_MS, MAX_ADAPT_MS); adaptChangedUs = now; recalc() }
+            if (lastUnderruns >= 0 && underruns != lastUnderruns) { adaptMs = minOf(adaptMs + ADAPT_STEP_MS, MAX_ADAPT_MS); underrunUs = now; recalc() }
             lastUnderruns = underruns
             fadeIn = true
             val padFrames = ((targetMs * 1000 - queuedUs) * RATE / 1_000_000).toInt()
