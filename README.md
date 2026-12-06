@@ -35,13 +35,13 @@
 | | |
 |---|---|
 | **Phone** | Android 13 or newer, on the same Wi-Fi as the PC (5 GHz recommended) |
-| **PC, best case** | Windows 10/11 with a GPU that has a hardware H.264 encoder, plus the [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver (for the virtual controller) |
+| **PC, best case** | Windows 10/11 with a GPU that has a hardware H.264 encoder, plus the Visual C++ Redistributable (x64) and the [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver (for the virtual controller) |
 | **PC, Mac** | macOS with Screen Recording and Accessibility permission for your terminal. The Mac host presses keyboard keys and moves the mouse instead of making a controller, and has no rumble |
 | **To build** | [Rust](https://rustup.rs) (MSVC toolchain on Windows), [Flutter](https://flutter.dev) for the phone app |
 
 ## Quick start
 
-**Just want to try it?** Download the APK and the Windows host zip from the [latest release](https://github.com/dhuvikamboj/hayate/releases/latest), install the ViGEmBus driver, run `server-ui.exe`, and scan its QR from the app. The steps below build everything from source.
+**Just want to try it?** Download the APK and the Windows host zip from the [latest release](https://github.com/dhuvikamboj/hayate/releases/latest), install the [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) and the ViGEmBus driver, run `server-ui.exe`, and scan its QR from the app. The steps below build everything from source.
 
 ### 1. Run the host
 
