@@ -18,11 +18,9 @@ import kotlin.math.roundToInt
  */
 class InputLink(private val host: InetAddress, private val port: Int, private val density: Float, code: String) {
     private class Btn(val mask: Int, val x: Float, val y: Float, val r: Float)
-    private class Touch(var btn: Btn?, val stick: Int, val ox: Float, val oy: Float) { var x = ox; var y = oy }
+    private class Touch(var btn: Btn?, val stick: Int, val ox: Float, val oy: Float, val trig: Int = -1) { var x = ox; var y = oy } // stick: ring centre is (ox, oy); trig: 0 LT, 1 RT
 
     private companion object {
-        const val LT = 1 shl 16
-        const val RT = 1 shl 17
     }
 
     private val sock = DatagramSocket().apply { soTimeout = 200 } // not connect()ed: a multi-homed host may answer from another IP; packets are authenticated anyway
@@ -62,7 +60,8 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     private var lw = 0f; private var lh = 0f
     private var btns = emptyList<Btn>()
     private var stickR = 0f
-    private var left = floatArrayOf(); private var right = floatArrayOf() // l, t, r, b
+    private var trigL = floatArrayOf(); private var trigR = floatArrayOf() // l, t, r, b: analog triggers
+    private var lcx = 0f; private var lcy = 0f; private var rcx = 0f; private var rcy = 0f // fixed stick centres
     private val touches = HashMap<Int, Touch>()
 
     // Stats (under lock).
@@ -85,15 +84,31 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
         stickR = 0.16f * h
         val ax = w - 0.28f * h; val ay = 0.62f * h; val d = 0.16f * h; val br = 0.085f * h
         val px = 0.38f * w; val py = 0.70f * h; val dd = 0.12f * h; val dr = 0.065f * h
-        val top = 0.12f * h; val sr = 0.09f * h
+        val top = 0.12f * h
+        lcx = 0.36f * h; lcy = 0.68f * h; rcx = 0.60f * w; rcy = 0.70f * h
         btns = listOf(
             Btn(0x8000, ax, ay - d, br), Btn(0x1000, ax, ay + d, br), Btn(0x4000, ax - d, ay, br), Btn(0x2000, ax + d, ay, br),
             Btn(0x0001, px, py - dd, dr), Btn(0x0002, px, py + dd, dr), Btn(0x0004, px - dd, py, dr), Btn(0x0008, px + dd, py, dr),
-            Btn(LT, 0.12f * h, top, sr), Btn(0x0100, 0.36f * h, top, sr), Btn(0x0200, w - 0.36f * h, top, sr), Btn(RT, w - 0.12f * h, top, sr),
+            Btn(0x0100, 0.36f * h, top, 0.09f * h), Btn(0x0200, w - 0.36f * h, top, 0.09f * h),
             Btn(0x0020, w / 2 - 0.14f * h, top, 0.06f * h), Btn(0x0010, w / 2 + 0.14f * h, top, 0.06f * h),
+            Btn(0x0400, w / 2, 0.30f * h, 0.05f * h), // Guide
+            Btn(0x0040, lcx, lcy - 0.25f * h, 0.045f * h), Btn(0x0080, rcx, rcy - 0.25f * h, 0.045f * h), // L3, R3
         )
-        left = floatArrayOf(0f, 0.25f * h, 0.30f * w, h)
-        right = floatArrayOf(0.48f * w, 0.40f * h, w - 0.52f * h, h)
+        trigL = floatArrayOf(0.03f * h, 0f, 0.21f * h, 0.36f * h)
+        trigR = floatArrayOf(w - 0.21f * h, 0f, w - 0.03f * h, 0.36f * h)
+    }
+
+    /** 0..255; the bottom 15% of the trigger is full pull. Same formula as Layout.trigValue in lib/main.dart. */
+    private fun trigValue(z: FloatArray, y: Float) = (((y - z[1]) / ((z[3] - z[1]) * 0.85f)).coerceIn(0f, 1f) * 255).roundToInt()
+
+    /** 0 left, 1 right, -1 none: a touch may start up to 1.5 rings from a stick's centre. */
+    private fun stickAt(x: Float, y: Float): Int {
+        val reach = stickR * stickScale * 1.5f
+        return when {
+            hypot(x - lcx, y - lcy) <= reach -> 0
+            hypot(x - rcx, y - rcy) <= reach -> 1
+            else -> -1
+        }
     }
 
     private fun hit(x: Float, y: Float) = btns.firstOrNull { hypot(x - it.x, y - it.y) <= it.r * 1.15f }
@@ -108,18 +123,21 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = ev.getX(i) / density; val y = ev.getY(i) / density
                 val b = hit(x, y)
+                val st = if (b == null && !inside(trigL, x, y) && !inside(trigR, x, y)) stickAt(x, y) else -1
                 val t = when {
                     b != null -> Touch(b, -1, x, y)
-                    inside(left, x, y) -> Touch(null, 0, x, y) // floating stick: centre where the thumb lands
-                    inside(right, x, y) -> Touch(null, 1, x, y)
+                    inside(trigL, x, y) -> Touch(null, -1, x, y, 0)
+                    inside(trigR, x, y) -> Touch(null, -1, x, y, 1)
+                    st == 0 -> Touch(null, 0, lcx, lcy) // fixed sticks: the ring does not move
+                    st == 1 -> Touch(null, 1, rcx, rcy)
                     else -> null
                 }
-                if (t != null) touches[ev.getPointerId(i)] = t
+                if (t != null) { t.x = x; t.y = y; touches[ev.getPointerId(i)] = t } // a stick's ring is fixed, but the finger starts where it landed
             }
             MotionEvent.ACTION_MOVE -> for (k in 0 until ev.pointerCount) {
                 val t = touches[ev.getPointerId(k)] ?: continue
                 t.x = ev.getX(k) / density; t.y = ev.getY(k) / density
-                if (t.stick < 0) t.btn = hit(t.x, t.y) // slide between buttons
+                if (t.stick < 0 && t.trig < 0) t.btn = hit(t.x, t.y) // slide between buttons
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> touches.remove(ev.getPointerId(i))
             MotionEvent.ACTION_CANCEL -> touches.clear()
@@ -130,7 +148,8 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     private fun update(ev: MotionEvent) {
         var b = 0; var nlx = 0; var nly = 0; var nrx = 0; var nry = 0; var nlt = 0; var nrt = 0
         for (t in touches.values) {
-            when (val m = t.btn?.mask ?: 0) { LT -> nlt = 255; RT -> nrt = 255; else -> b = b or m }
+            b = b or (t.btn?.mask ?: 0)
+            if (t.trig == 0) nlt = maxOf(nlt, trigValue(trigL, t.y)) else if (t.trig == 1) nrt = maxOf(nrt, trigValue(trigR, t.y))
             if (t.stick >= 0) {
                 var vx = (t.x - t.ox) / (stickR * stickScale); var vy = (t.y - t.oy) / (stickR * stickScale)
                 val dist = hypot(vx, vy)

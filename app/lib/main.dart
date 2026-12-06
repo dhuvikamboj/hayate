@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -293,9 +294,6 @@ class _ConnectPageState extends State<ConnectPage> {
 
 // ---------- layout ----------
 
-const ltBit = 1 << 16,
-    rtBit = 1 << 17; // not real XInput bits: become analog triggers
-
 class Btn {
   Btn(this.label, this.mask, this.c, this.r);
   final String label;
@@ -311,9 +309,11 @@ class Layout {
         0.16 *
         h *
         stickScale; // ring radius = thumb travel (Kotlin: stickR * stickScale, same product)
+    leftC = Offset(0.36 * h, 0.68 * h);
+    rightC = Offset(0.60 * w, 0.70 * h);
     final abxy = Offset(w - 0.28 * h, 0.62 * h), d = 0.16 * h, br = 0.085 * h;
     final dpad = Offset(0.38 * w, 0.70 * h), dd = 0.12 * h, dr = 0.065 * h;
-    final top = 0.12 * h, sr = 0.09 * h;
+    final top = 0.12 * h;
     buttons = [
       Btn('Y', 0x8000, abxy + Offset(0, -d), br),
       Btn('A', 0x1000, abxy + Offset(0, d), br),
@@ -323,19 +323,27 @@ class Layout {
       Btn('DOWN', 0x0002, dpad + Offset(0, dd), dr),
       Btn('LEFT', 0x0004, dpad + Offset(-dd, 0), dr),
       Btn('RIGHT', 0x0008, dpad + Offset(dd, 0), dr),
-      Btn('LT', ltBit, Offset(0.12 * h, top), sr),
-      Btn('LB', 0x0100, Offset(0.36 * h, top), sr),
-      Btn('RB', 0x0200, Offset(w - 0.36 * h, top), sr),
-      Btn('RT', rtBit, Offset(w - 0.12 * h, top), sr),
+      Btn('LB', 0x0100, Offset(0.36 * h, top), 0.09 * h),
+      Btn('RB', 0x0200, Offset(w - 0.36 * h, top), 0.09 * h),
       Btn('BACK', 0x0020, Offset(w / 2 - 0.14 * h, top), 0.06 * h), // Back
       Btn('START', 0x0010, Offset(w / 2 + 0.14 * h, top), 0.06 * h), // Start
+      Btn('GUIDE', 0x0400, Offset(w / 2, 0.30 * h), 0.05 * h), // Xbox button
+      Btn(
+        'L3',
+        0x0040,
+        leftC + Offset(0, -0.25 * h),
+        0.045 * h,
+      ), // stick clicks
+      Btn('R3', 0x0080, rightC + Offset(0, -0.25 * h), 0.045 * h),
     ];
-    leftZone = Rect.fromLTRB(0, 0.25 * h, 0.30 * w, h);
-    rightZone = Rect.fromLTRB(0.48 * w, 0.40 * h, w - 0.52 * h, h);
+    trigL = Rect.fromLTRB(0.03 * h, 0, 0.21 * h, 0.36 * h);
+    trigR = Rect.fromLTRB(w - 0.21 * h, 0, w - 0.03 * h, 0.36 * h);
   }
 
   late final List<Btn> buttons;
-  late final Rect leftZone, rightZone;
+  late final Rect trigL,
+      trigR; // analog triggers: how far down the finger is = how far pulled
+  late final Offset leftC, rightC; // fixed stick centres
   late final double stickR;
 
   Btn? hit(Offset p) {
@@ -345,12 +353,25 @@ class Layout {
     }
     return null;
   }
+
+  /// 0 = left stick, 1 = right stick, null = not on a stick (touch may start up to 1.5 rings away)
+  int? stickAt(Offset p) {
+    if ((p - leftC).distance <= stickR * 1.5) return 0;
+    if ((p - rightC).distance <= stickR * 1.5) return 1;
+    return null;
+  }
+
+  /// 0..255; the bottom 15% of the trigger is full pull. Same formula as InputLink.kt.
+  static int trigValue(Rect r, double y) =>
+      (((y - r.top) / (r.height * 0.85)).clamp(0.0, 1.0) * 255).round();
 }
 
 class _Touch {
-  _Touch({this.btn, this.stick, required this.origin}) : pos = origin;
+  _Touch({this.btn, this.stick, this.trig, required this.origin})
+    : pos = origin;
   Btn? btn;
-  final int? stick; // 0 = left, 1 = right
+  final int? stick; // 0 = left, 1 = right (origin = the stick's fixed centre)
+  final int? trig; // 0 = LT, 1 = RT
   final Offset origin;
   Offset pos;
 }
@@ -462,18 +483,21 @@ class _ControllerPageState extends State<ControllerPage> {
     if (_menu) return;
     final l = _layout!, p = e.localPosition;
     final b = l.hit(p);
-    if (b != null) {
-      _touches[e.pointer] = _Touch(btn: b, origin: p);
-    } else if (l.leftZone.contains(p)) {
-      _touches[e.pointer] = _Touch(
-        stick: 0,
-        origin: p,
-      ); // floating stick: centre where the thumb lands
-    } else if (l.rightZone.contains(p)) {
-      _touches[e.pointer] = _Touch(stick: 1, origin: p);
-    } else {
-      return;
-    }
+    final trig = b != null
+        ? null
+        : l.trigL.contains(p)
+        ? 0
+        : l.trigR.contains(p)
+        ? 1
+        : null;
+    final stick = (b != null || trig != null) ? null : l.stickAt(p);
+    if (b == null && trig == null && stick == null) return;
+    _touches[e.pointer] = _Touch(
+      btn: b,
+      trig: trig,
+      stick: stick,
+      origin: stick == null ? p : (stick == 0 ? l.leftC : l.rightC),
+    )..pos = p; // a stick's ring is fixed, but the finger starts where it landed
     _update(e);
     if (b != null && _cfg.haptics)
       _video.invokeMethod('haptic', {
@@ -487,7 +511,8 @@ class _ControllerPageState extends State<ControllerPage> {
     final t = _touches[e.pointer];
     if (t == null) return;
     t.pos = e.localPosition;
-    if (t.stick == null) t.btn = _layout!.hit(t.pos); // slide between buttons
+    if (t.stick == null && t.trig == null)
+      t.btn = _layout!.hit(t.pos); // slide between buttons
     _update(e);
   }
 
@@ -505,13 +530,14 @@ class _ControllerPageState extends State<ControllerPage> {
       ..lt = 0
       ..rt = 0;
     for (final t in _touches.values) {
-      final m = t.btn?.mask ?? 0;
-      if (m == ltBit) {
-        s.lt = 255;
-      } else if (m == rtBit) {
-        s.rt = 255;
-      } else {
-        s.buttons |= m;
+      s.buttons |= t.btn?.mask ?? 0;
+      if (t.trig != null) {
+        final l = _layout!;
+        if (t.trig == 0) {
+          s.lt = math.max(s.lt, Layout.trigValue(l.trigL, t.pos.dy));
+        } else {
+          s.rt = math.max(s.rt, Layout.trigValue(l.trigR, t.pos.dy));
+        }
       }
       if (t.stick != null) {
         var v = (t.pos - t.origin) / _layout!.stickR;
@@ -853,15 +879,77 @@ class _PadPainter extends CustomPainter {
     final pressed = {for (final t in touches) t.btn};
     Color a(Color x, double k) =>
         x.withValues(alpha: (k * opacity).clamp(0, 1));
-    final zone = Paint()..color = a(Colors.white, 0.04);
-    c.drawRRect(
-      RRect.fromRectAndRadius(l.leftZone, const Radius.circular(24)),
-      zone,
-    );
-    c.drawRRect(
-      RRect.fromRectAndRadius(l.rightZone, const Radius.circular(24)),
-      zone,
-    );
+    // analog triggers: a pill that fills from the top as the finger pulls down
+    for (final i in [0, 1]) {
+      final r = i == 0 ? l.trigL : l.trigR;
+      var v = 0;
+      for (final t in touches.where((t) => t.trig == i)) {
+        v = math.max(v, Layout.trigValue(r, t.pos.dy));
+      }
+      final pill = RRect.fromRectAndRadius(r, Radius.circular(r.width / 2));
+      c.drawRRect(pill, Paint()..color = a(Colors.white, 0.08));
+      if (v > 0) {
+        c.save();
+        c.clipRRect(pill);
+        c.drawRect(
+          Rect.fromLTRB(
+            r.left,
+            r.top,
+            r.right,
+            r.top + r.height * 0.85 * v / 255,
+          ),
+          Paint()..color = a(Colors.white, 0.35),
+        );
+        c.restore();
+      }
+      c.drawRRect(
+        pill,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = v > 0 ? 3 : 2
+          ..color = a(Colors.white, v > 0 ? 1.0 : 0.6),
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: i == 0 ? 'LT' : 'RT',
+          style: TextStyle(
+            color: a(Colors.white, 0.85),
+            fontSize: r.width * 0.3,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(c, Offset(r.center.dx - tp.width / 2, r.top + r.width * 0.25));
+    }
+
+    // fixed sticks: a ring that stays put, the knob follows the thumb
+    for (final i in [0, 1]) {
+      final centre = i == 0 ? l.leftC : l.rightC;
+      c.drawCircle(centre, l.stickR, Paint()..color = a(Colors.white, 0.07));
+      c.drawCircle(
+        centre,
+        l.stickR,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = a(Colors.white, 0.4),
+      );
+      var v = Offset.zero;
+      for (final t in touches.where((t) => t.stick == i)) {
+        v = t.pos - t.origin;
+        v = v.distance > l.stickR ? v / v.distance * l.stickR : v;
+      }
+      final thumb = centre + v, tr = l.stickR * 0.4;
+      c.drawCircle(
+        thumb,
+        tr,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [a(Colors.white, 0.75), a(Colors.white, 0.35)],
+          ).createShader(Rect.fromCircle(center: thumb, radius: tr)),
+      );
+    }
 
     for (final b in l.buttons) {
       final down = pressed.contains(b);
@@ -927,6 +1015,18 @@ class _PadPainter extends CustomPainter {
             ),
             stroke,
           );
+        case 'GUIDE': // circle with a cross, like the Xbox button
+          c.drawCircle(b.c, k * 0.9, stroke);
+          c.drawLine(
+            b.c + Offset(-k * 0.5, -k * 0.5),
+            b.c + Offset(k * 0.5, k * 0.5),
+            stroke,
+          );
+          c.drawLine(
+            b.c + Offset(k * 0.5, -k * 0.5),
+            b.c + Offset(-k * 0.5, k * 0.5),
+            stroke,
+          );
         case 'START': // three bars
           for (final dy in [-k * 0.55, 0.0, k * 0.55]) {
             c.drawLine(
@@ -949,29 +1049,6 @@ class _PadPainter extends CustomPainter {
           )..layout();
           tp.paint(c, b.c - Offset(tp.width / 2, tp.height / 2));
       }
-    }
-
-    for (final t in touches.where((t) => t.stick != null)) {
-      c.drawCircle(t.origin, l.stickR, Paint()..color = a(Colors.white, 0.07));
-      c.drawCircle(
-        t.origin,
-        l.stickR,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = a(Colors.white, 0.4),
-      );
-      var v = t.pos - t.origin;
-      v = v.distance > l.stickR ? v / v.distance * l.stickR : v;
-      final thumb = t.origin + v, tr = l.stickR * 0.4;
-      c.drawCircle(
-        thumb,
-        tr,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [a(Colors.white, 0.75), a(Colors.white, 0.35)],
-          ).createShader(Rect.fromCircle(center: thumb, radius: tr)),
-      );
     }
   }
 

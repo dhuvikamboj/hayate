@@ -28,9 +28,13 @@ class MultiTouchTest {
     private val top = 0.12f * h
     private val Y = px(ax, ay - d); private val A = px(ax, ay + d); private val X = px(ax - d, ay); private val B = px(ax + d, ay)
     private val UP = px(pxx, pyy - dd); private val DOWN = px(pxx, pyy + dd); private val LEFT = px(pxx - dd, pyy); private val RIGHT = px(pxx + dd, pyy)
-    private val LT = px(0.12f * h, top); private val LB = px(0.36f * h, top); private val RB = px(w - 0.36f * h, top); private val RT = px(w - 0.12f * h, top)
+    private val LB = px(0.36f * h, top); private val RB = px(w - 0.36f * h, top)
+    private val GUIDE = px(w / 2, 0.30f * h)
+    private val lc = px(0.36f * h, 0.68f * h); private val rc = px(0.60f * w, 0.70f * h) // fixed stick centres
+    private val L3 = px(0.36f * h, 0.68f * h - 0.25f * h); private val R3 = px(0.60f * w, 0.70f * h - 0.25f * h)
+    // analog triggers: x centre of the pill, y = fraction of the 0.36h-high pill (0.85 of it is the travel)
+    private fun LT(f: Float) = px(0.12f * h, f * 0.85f * 0.36f * h); private fun RT(f: Float) = px(w - 0.12f * h, f * 0.85f * 0.36f * h)
     private val BACK = px(w / 2 - 0.14f * h, top); private val START = px(w / 2 + 0.14f * h, top)
-    private val leftStick = Pair(300f, 800f); private val rightStick = Pair(1500f, 800f)
 
     private lateinit var link: InputLink
     private val active = LinkedHashMap<Int, Pair<Float, Float>>()
@@ -77,21 +81,21 @@ class MultiTouchTest {
         down(0, A); var p = pad(); check("A alone", p.b == 0x1000, p); releaseAll()
         down(0, A); down(1, B); p = pad(); check("A+B", p.b == 0x3000, p); releaseAll()
         down(0, A); down(1, B); down(2, X); down(3, Y); p = pad(); check("A+B+X+Y (4 fingers)", p.b == 0xF000, p); releaseAll()
-        down(0, LT); down(1, RT); p = pad(); check("LT+RT", p.lt == 255 && p.rt == 255 && p.b == 0, p); releaseAll()
-        down(0, LT); down(1, A); down(2, RB); p = pad(); check("LT+A+RB", p.lt == 255 && p.b == (0x1000 or 0x0200), p); releaseAll()
-        down(0, UP); down(1, A); down(2, LT); down(3, RT); p = pad(); check("Dpad up+A+LT+RT", p.b == (0x0001 or 0x1000) && p.lt == 255 && p.rt == 255, p); releaseAll()
+        down(0, LT(1f)); down(1, RT(1f)); p = pad(); check("LT+RT full", p.lt == 255 && p.rt == 255 && p.b == 0, p); releaseAll()
+        down(0, LT(1f)); down(1, A); down(2, RB); p = pad(); check("LT+A+RB", p.lt == 255 && p.b == (0x1000 or 0x0200), p); releaseAll()
+        down(0, UP); down(1, A); down(2, LT(1f)); down(3, RT(1f)); p = pad(); check("Dpad up+A+LT+RT", p.b == (0x0001 or 0x1000) && p.lt == 255 && p.rt == 255, p); releaseAll()
 
-        down(0, leftStick); move(0, Pair(leftStick.first + 150f, leftStick.second)); down(1, A); down(2, B)
+        down(0, lc); move(0, Pair(lc.first + 150f, lc.second)); down(1, A); down(2, B)
         p = pad(); check("left stick right + A+B", p.lx > 20000 && p.ly == 0 && p.b == 0x3000, p); releaseAll()
 
-        down(0, leftStick); move(0, Pair(leftStick.first, leftStick.second - 150f)); down(1, rightStick); move(1, Pair(rightStick.first - 150f, rightStick.second)); down(2, A); down(3, LB)
+        down(0, lc); move(0, Pair(lc.first, lc.second - 150f)); down(1, rc); move(1, Pair(rc.first - 150f, rc.second)); down(2, A); down(3, LB)
         p = pad(); check("both sticks + A+LB", p.ly > 20000 && p.rx < -20000 && p.b == (0x1000 or 0x0100), p); releaseAll()
 
         down(0, A); down(1, X); move(0, B); p = pad(); check("slide finger A->B while X held", p.b == (0x2000 or 0x4000), p); releaseAll()
         down(0, A); down(1, B); up(1); p = pad(); check("release B, A stays", p.b == 0x1000, p); releaseAll()
         down(0, A); down(1, B); up(0); p = pad(); check("release A, B stays", p.b == 0x2000, p); releaseAll()
 
-        down(0, Pair(1200f, 300f)); p = pad(); check("finger on empty video area is ignored", p.b == 0 && p.lx == 0 && p.rx == 0, p); releaseAll()
+        down(0, Pair(1250f, 520f)); p = pad(); check("finger on empty video area is ignored", p.b == 0 && p.lx == 0 && p.rx == 0, p); releaseAll()
         down(0, A); down(1, B); cancel(); p = pad(); check("cancel clears everything", p.b == 0 && p.lt == 0, p)
 
         // 10 fingers on 10 different buttons
@@ -100,6 +104,25 @@ class MultiTouchTest {
         p = pad(); check("10 fingers, 10 buttons", p.b == (0x1000 or 0x2000 or 0x4000 or 0x8000 or 0x0001 or 0x0002 or 0x0004 or 0x0008 or 0x0100 or 0x0200), p); releaseAll()
 
         down(0, BACK); down(1, START); p = pad(); check("Back+Start", p.b == 0x0030, p); releaseAll()
+
+        // ---- the "real gamepad" parts ----
+        down(0, L3); p = pad(); check("L3 click", p.b == 0x0040, p); releaseAll()
+        down(0, R3); p = pad(); check("R3 click", p.b == 0x0080, p); releaseAll()
+        down(0, L3); down(1, R3); p = pad(); check("L3+R3", p.b == 0x00C0, p); releaseAll()
+        down(0, GUIDE); p = pad(); check("Guide", p.b == 0x0400, p); releaseAll()
+        down(0, lc); move(0, Pair(lc.first + 150f, lc.second)); down(1, L3); p = pad(); check("steer left stick while clicking L3 (other finger)", p.lx > 20000 && p.b == 0x0040, p); releaseAll()
+
+        down(0, LT(0.5f)); p = pad(); check("LT half pull ~128", p.lt in 120..136 && p.rt == 0, p)
+        move(0, LT(0.25f)); p = pad(); check("LT slide up to quarter ~64", p.lt in 58..70, p)
+        move(0, LT(1f)); p = pad(); check("LT slide down to full 255", p.lt == 255, p); releaseAll()
+        down(0, LT(0.3f)); down(1, RT(0.8f)); p = pad(); check("LT 30% + RT 80% at once", p.lt in 70..84 && p.rt in 198..210, p); releaseAll()
+        down(0, RT(0.6f)); down(1, lc); move(1, Pair(lc.first, lc.second + 150f)); down(2, A); p = pad()
+        check("RT 60% + left stick down + A", p.rt in 150..156 && p.ly < -20000 && p.b == 0x1000, p); releaseAll()
+
+        // fixed sticks: a finger that lands off-centre is already deflected (a floating stick would read 0)
+        down(0, Pair(lc.first + 100f, lc.second)); p = pad(); check("stick is fixed: landing 100px right of centre -> deflected", p.lx in 18000..20000, p); releaseAll()
+        down(0, Pair(lc.first + 400f, lc.second)); p = pad(); check("finger 2.3 rings away does not grab the stick", p.lx == 0, p); releaseAll()
+        down(0, rc); move(0, Pair(rc.first + 500f, rc.second)); p = pad(); check("right stick clamps at full deflection", p.rx == 32767 && p.ry == 0, p); releaseAll()
         p = pad(); check("all released -> neutral", p == Pad(0, 0, 0, 0, 0, 0, 0), p)
         link.stop()
         assertTrue("failed: $failures", failures.isEmpty())

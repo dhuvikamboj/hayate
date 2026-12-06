@@ -21,7 +21,7 @@
 
 ## Features
 
-- **Controller:** on-screen pad with all Xbox buttons, two sticks, triggers, and optional gyro aim (always, or only while holding LT). The touch path runs in Kotlin, about 1 ms from touch to packet.
+- **Controller:** a full Xbox-style pad: two fixed sticks you can also click (L3/R3), D-pad, A/B/X/Y, bumpers, Back, Start and the Guide button, and analog triggers (slide a finger down the trigger for a partial pull). Optional gyro aim (always, or only while pulling LT). The touch path runs in Kotlin, about 1 ms from touch to packet.
 - **Video:** hardware H.264 (NVENC, AMD AMF, Intel Quick Sync or Apple VideoToolbox), 60 fps, 540p to 1440p wide, decoded on the phone straight onto a surface.
 - **Audio:** the PC's sound output as uncompressed 48 kHz stereo, so there is no codec delay.
 - **Rumble:** force feedback from the game reaches the phone's vibrator (Windows host).
