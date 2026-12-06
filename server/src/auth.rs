@@ -115,7 +115,7 @@ struct Session {
 
 struct State {
     sessions: HashMap<SocketAddr, Arc<Session>>,
-    pending: HashMap<SocketAddr, (EphemeralSecret, [u8; 32], [u8; 32])>, // our secret, A, B
+    pending: HashMap<SocketAddr, (EphemeralSecret, [u8; 32], [u8; 32], Instant)>, // our secret, A, B, when
     fails: HashMap<IpAddr, (u32, Instant)>,
     denied_at: HashMap<SocketAddr, Instant>,
 }
@@ -170,7 +170,7 @@ impl Secure {
                     .filter(|c| parse_code(c).is_some())
                     .unwrap_or_else(|| {
                         let c = new_code();
-                        let _ = std::fs::write("gameremote.key", &c);
+                        write_key(&c);
                         c
                     });
                 match parse_code(&code) {
@@ -201,7 +201,8 @@ impl Secure {
         let Some(psk) = &self.psk else { return Open::Same };
         let Some(&ty) = buf.first() else { return Open::Drop };
         let mut st = self.st.lock().unwrap();
-        if st.fails.get(&from.ip()).is_some_and(|(n, t)| *n >= MAX_FAILS && now.duration_since(*t) < LOCKOUT) {
+        // The lockout stops handshakes only: a spoofed source address must not be able to cut a live, already authenticated session.
+        if matches!(ty, TYPE_HELLO | TYPE_AUTH) && st.fails.get(&from.ip()).is_some_and(|(n, t)| *n >= MAX_FAILS && now.duration_since(*t) < LOCKOUT) {
             return Open::Drop;
         }
         match ty {
@@ -210,16 +211,19 @@ impl Secure {
                 let secret = EphemeralSecret::random_from_rng(OsRng);
                 let b = PublicKey::from(&secret).to_bytes();
                 if st.pending.len() > 64 {
-                    st.pending.clear();
+                    // full: drop the oldest half-open handshake only, so a flood of fake HELLOs can't wipe a real one in progress
+                    if let Some(old) = st.pending.iter().min_by_key(|(_, v)| v.3).map(|(k, _)| *k) {
+                        st.pending.remove(&old);
+                    }
                 }
-                st.pending.insert(from, (secret, a, b));
+                st.pending.insert(from, (secret, a, b, now));
                 let mut r = vec![TYPE_CHALLENGE, WIRE_VERSION, 0, 0];
                 r.extend_from_slice(&b);
                 r.extend_from_slice(&proof(psk, b"host", &a, &b));
                 Open::Reply(r)
             }
             TYPE_AUTH if buf.len() == 20 => {
-                let Some((secret, a, b)) = st.pending.remove(&from) else { return Open::Drop };
+                let Some((secret, a, b, _)) = st.pending.remove(&from) else { return Open::Drop };
                 let want = proof(psk, b"phone", &a, &b);
                 if !constant_time_eq(&want, &buf[4..20]) {
                     let f = st.fails.entry(from.ip()).or_insert((0, now));
@@ -308,6 +312,21 @@ impl Secure {
         SEAL_MAX.fetch_max(us, Ordering::Relaxed);
         Some(Cow::Owned(out))
     }
+}
+
+/// The pairing code is a password: owner-only on Unix (Windows: the folder's permissions apply).
+fn write_key(code: &str) {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::remove_file("gameremote.key");
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open("gameremote.key") {
+            let _ = f.write_all(code.as_bytes());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = std::fs::write("gameremote.key", code);
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -424,6 +443,24 @@ mod tests {
         let mut auth = vec![TYPE_AUTH, 2, 0, 0];
         auth.extend_from_slice(&[0u8; 16]);
         assert!(matches!(h.open(&auth, me, now), Open::Reply(r) if r[2] == 2));
+    }
+
+    #[test]
+    fn lockout_does_not_cut_a_live_session() {
+        let (h, me, now) = (host(), "10.0.0.5:4000".parse().unwrap(), Instant::now());
+        let mut p = login(&h, CODE, me, now).unwrap();
+        for _ in 0..MAX_FAILS {
+            let mut hello = vec![TYPE_HELLO, 2, 0, 0];
+            hello.extend_from_slice(&[7u8; 32]);
+            let _ = h.open(&hello, me, now);
+            let mut auth = vec![TYPE_AUTH, 2, 0, 0];
+            auth.extend_from_slice(&[0u8; 16]);
+            let _ = h.open(&auth, me, now);
+        }
+        let mut hello = vec![TYPE_HELLO, 2, 0, 0];
+        hello.extend_from_slice(&[7u8; 32]);
+        assert!(matches!(h.open(&hello, me, now), Open::Drop)); // locked out for new handshakes
+        assert!(matches!(h.open(&p.seal(b"still here"), me, now), Open::Msg(_))); // the live session keeps working
     }
 
     #[test]

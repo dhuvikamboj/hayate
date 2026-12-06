@@ -126,7 +126,7 @@ Useful environment variables (the host window sets the common ones for you):
 - The pairing code is 16 characters, 80 bits, so a captured handshake can't be guessed offline.
 - Each side proves it knows the code (HMAC-SHA256 over both public keys), so a fake host is rejected by the phone and a wrong code by the host. Keys come from HKDF.
 - After login every packet in both directions is sealed with ChaCha20-Poly1305, with replay rejection. Sessions end 15 s after the last good packet.
-- Five wrong proofs lock an address out for 30 s.
+- Five wrong proofs lock an address out of new logins for 30 s; a session that is already logged in is not cut. The pairing code file is owner-only on macOS, and the app opts out of Android backup so saved codes stay on the phone.
 - Not covered: discovery replies (host name and port) and the handshake messages are plaintext, anyone who knows the code owns the session, and packet sizes and timing are visible to anyone on the network.
 - Encryption cost is small: about 2 µs per packet on the host and 40-60 µs on the phone, with no measurable change in latency.
 
