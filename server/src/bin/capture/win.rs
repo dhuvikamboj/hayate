@@ -57,7 +57,23 @@ struct State {
     dropped: u32,
     warned_hold: bool,
     flushed: bool,
+    ltr: Ltr,
     dbg: (u32, u32, f64, f64), // per second: real submits, duplicate submits, sum MFT ms, max MFT ms // the held frame was already pushed out with a duplicate (no newer frame came)
+}
+
+/// Long-term-reference bookkeeping. Every few frames one is marked into one of 2 slots and given a token (sent in its
+/// record, the phone ACKs it); a refresh predicts only from the slot whose token was ACKed. Entries in `q` line up with
+/// frames inside the encoder (outputs come back in input order, no B-frames).
+#[derive(Default)]
+struct Ltr {
+    on: bool,
+    since_mark: u32,
+    next_token: u32,
+    next_slot: usize,
+    holds: [Option<u32>; 2], // token currently stored in each slot
+    acked: Option<usize>,    // slot holding the newest ACKed frame
+    refresh: bool,           // next frame should be a refresh from `acked`
+    q: std::collections::VecDeque<(Option<u32>, bool)>, // (token marked on this frame, is a refresh)
 }
 
 /// The NVIDIA encoder (measured: 50-66 ms per frame, 20 fps) holds each frame until the next input arrives, whatever
@@ -214,7 +230,7 @@ pub fn run() -> Result<()> {
             out_views.push(v.unwrap());
         }
 
-        let (mft, api, name) = encoder(&device, luid, w, h, fps, bitrate)?;
+        let (mft, api, name, ltr_on) = encoder(&device, luid, w, h, fps, bitrate)?;
         let info = mft.GetOutputStreamInfo(0)?;
         let provides = MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32;
         let pipe: &'static Pipe = Box::leak(Box::new(Pipe {
@@ -237,6 +253,7 @@ pub fn run() -> Result<()> {
                 dropped: 0,
                 warned_hold: false,
                 flushed: false,
+                ltr: Ltr { on: ltr_on, ..Default::default() },
                 dbg: (0, 0, 0.0, 0.0),
             }),
         }));
@@ -265,8 +282,24 @@ pub fn run() -> Result<()> {
                     pipe.set_bitrate(u32::from_le_bytes(kbps) * 1000);
                     continue;
                 }
+                if b[0] == b'a' {
+                    let mut tok = [0u8; 4];
+                    if stdin.read_exact(&mut tok).is_err() {
+                        break;
+                    }
+                    let tok = u32::from_le_bytes(tok);
+                    let mut st = pipe.st.lock().unwrap();
+                    if let Some(slot) = st.ltr.holds.iter().position(|h| *h == Some(tok)) {
+                        st.ltr.acked = Some(slot);
+                    }
+                    continue;
+                }
                 let mut st = pipe.st.lock().unwrap();
-                st.key = true;
+                if b[0] == b'r' && st.ltr.on && st.ltr.acked.is_some() {
+                    st.ltr.refresh = true;
+                } else {
+                    st.key = true;
+                }
                 // The screen may be idle (no new frames): resend the last one now.
                 if st.pending.is_none()
                     && let Some(idx) = st.last
@@ -426,7 +459,7 @@ pub fn run() -> Result<()> {
 
 /// The first hardware H.264 encoder Media Foundation lists for our GPU, set up for low latency.
 unsafe fn encoder(device: &ID3D11Device, luid: windows::Win32::Foundation::LUID, w: u32, h: u32, fps: u32, bitrate: u32)
-    -> Result<(IMFTransform, Option<ICodecAPI>, String)> {
+    -> Result<(IMFTransform, Option<ICodecAPI>, String, bool)> {
     unsafe {
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 1)?;
@@ -460,6 +493,7 @@ unsafe fn encoder(device: &ID3D11Device, luid: windows::Win32::Foundation::LUID,
 
         // Before the media types: some encoders only read these at configuration time.
         let api: Option<ICodecAPI> = mft.cast().ok();
+        let mut ltr = false;
         if let Some(api) = &api {
             let set: [(GUID, VARIANT, &str); 7] = [
                 (CODECAPI_AVLowLatencyMode, true.into(), "low latency"),
@@ -473,6 +507,14 @@ unsafe fn encoder(device: &ID3D11Device, luid: windows::Win32::Foundation::LUID,
             for (k, v, what) in set {
                 if let Err(e) = api.SetValue(&k, &v) {
                     eprintln!("capture: encoder setting '{what}' not applied ({e})");
+                }
+            }
+            // Long-term reference frames (loss recovery without a keyframe), opt-in: GR_WIN_LTR=1. 2 slots, trust mode 1.
+            // ponytail: the MF LTR values are written from the docs, untested on hardware; check the log line below.
+            if std::env::var_os("GR_WIN_LTR").is_some() {
+                match api.SetValue(&CODECAPI_AVEncVideoLTRBufferControl, &(2u32 | 1 << 16).into()) {
+                    Ok(()) => ltr = true,
+                    Err(e) => eprintln!("capture: LTR not available on this encoder ({e}); loss recovery uses keyframes"),
                 }
             }
         }
@@ -497,7 +539,7 @@ unsafe fn encoder(device: &ID3D11Device, luid: windows::Win32::Foundation::LUID,
 
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-        Ok((mft, api, name))
+        Ok((mft, api, name, ltr))
     }
 }
 
@@ -541,24 +583,60 @@ impl Pipe {
             },
         };
         let r = unsafe {
-            (|| -> Result<()> {
+            (|| -> Result<(Option<u32>, bool)> {
+                let forced_key = st.key;
                 if st.key {
                     if let Some(api) = &self.api {
                         api.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &1u32.into())?;
                     }
                     st.key = false;
                 }
+                let mut entry = (None, false);
+                if st.ltr.on && let Some(api) = &self.api {
+                    if forced_key {
+                        (st.ltr.holds, st.ltr.acked, st.ltr.refresh) = ([None, None], None, false); // an IDR empties the LTR buffer
+                    }
+                    let mut mark = forced_key || st.ltr.since_mark >= 6;
+                    if st.ltr.refresh {
+                        st.ltr.refresh = false;
+                        if let Some(slot) = st.ltr.acked {
+                            api.SetValue(&CODECAPI_AVEncVideoUseLTRFrame, &(1u32 << slot).into())?;
+                            (entry.1, mark, st.ltr.next_slot) = (true, true, slot ^ 1); // keep the slot we predict from
+                        }
+                    }
+                    if mark {
+                        let slot = st.ltr.next_slot;
+                        api.SetValue(&CODECAPI_AVEncVideoMarkLTRFrame, &(slot as u32).into())?;
+                        st.ltr.next_token += 1;
+                        let tok = st.ltr.next_token;
+                        st.ltr.holds[slot] = Some(tok);
+                        if st.ltr.acked == Some(slot) {
+                            st.ltr.acked = None;
+                        }
+                        (st.ltr.next_slot, st.ltr.since_mark, entry.0) = (slot ^ 1, 0, Some(tok));
+                    } else {
+                        st.ltr.since_mark += 1;
+                    }
+                }
                 let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &self.nv12[f.idx], 0, false)?;
                 let s = MFCreateSample()?;
                 s.AddBuffer(&buf)?;
                 s.SetSampleTime((f.t_cap / 100) as i64)?;
                 s.SetSampleDuration(10_000_000 / self.fps as i64)?;
-                self.mft.ProcessInput(0, &s, 0)
+                self.mft.ProcessInput(0, &s, 0)?;
+                Ok(entry)
             })()
         };
-        if let Err(e) = r {
-            eprintln!("capture: encode failed: {e}");
-            return;
+        match r {
+            Ok(entry) => {
+                if st.ltr.on {
+                    st.ltr.q.push_back(entry);
+                }
+            }
+            Err(e) => {
+                eprintln!("capture: encode failed: {e}");
+                return;
+            }
         }
         st.need -= 1;
         st.busy_since = Some(Instant::now());
@@ -583,8 +661,9 @@ impl Pipe {
                 if n < 12 || n % 300 == 0 { // first-run diagnostics: are the encoder's frames really this small?
                     eprintln!("capture: frame {n}: {} bytes key={key} head={:02x?}", data.len(), &data[..data.len().min(8)]);
                 }
-                let (t_cap, t_del) = {
+                let (t_cap, t_del, ltr) = {
                     let mut st = self.st.lock().unwrap();
+                    let ltr = if st.ltr.on { st.ltr.q.pop_front().unwrap_or((None, false)) } else { (None, false) };
                     if let Some(b) = st.busy_since {
                         let ms = b.elapsed().as_secs_f64() * 1000.0;
                         st.dbg.2 += ms;
@@ -603,15 +682,18 @@ impl Pipe {
                         eprintln!("capture: encoder busy: dropped {} stale frame(s)", st.dropped);
                         st.dropped = 0;
                     }
-                    t
+                    (t.0, t.1, ltr)
                 };
                 let mut rec = Vec::with_capacity(data.len() + 33);
-                rec.extend_from_slice(&(29 + data.len() as u32).to_le_bytes());
-                rec.push(key as u8);
+                rec.extend_from_slice(&(29 + data.len() as u32 + 4 * ltr.0.is_some() as u32).to_le_bytes());
+                rec.push(key as u8 | (ltr.0.is_some() as u8) << 1 | (ltr.1 as u8) << 2);
                 rec.extend_from_slice(&self.w.to_le_bytes());
                 rec.extend_from_slice(&self.h.to_le_bytes());
                 for t in [t_cap, t_del, t_enc] {
                     rec.extend_from_slice(&t.to_le_bytes());
+                }
+                if let Some(tok) = ltr.0 {
+                    rec.extend_from_slice(&tok.to_le_bytes());
                 }
                 rec.extend_from_slice(&data);
                 let mut out = std::io::stdout().lock();

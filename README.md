@@ -66,7 +66,10 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      AVEncCommonRealTime + QualityVsSpeed 0 (mft in→out 25.5 → 20.8 ms before the wait). GR_NO_GPU_WAIT=1 turns the wait off,
      GR_GPU_TIME=1 logs it. Picture checked on the phone: YouTube's #0f0f0f / #121212 backgrounds arrive as 16 / 19 (no crushed or lifted
      blacks, so the BT.709 limited-range setup is right), text sharp, skin tones, red badges and green cash natural
-     (white end only checked on thin text, max 223). GDI on the whole 1080p texture cost 8-14 ms of GPU wait per frame (0.2-6 before), so only a 128x128 patch around the pointer goes through GDI. A/B on the same video, pointer on vs GR_NO_POINTER=1: gpu wait 0.4-4.0 vs 0.6-3.8 ms avg, mft 16.5-17.6 vs 13.8-21.1 ms, so the pointer costs nothing measurable (mft/enc swing run to run with the GPU's other load). Pointer-only changes redraw the last image, at most one per 16 ms (unthrottled, 90 redraws/s pushed p99 to 116 ms). Open on Windows:
+     (white end only checked on thin text, max 223). GDI on the whole 1080p texture cost 8-14 ms of GPU wait per frame (0.2-6 before), so only a 128x128 patch around the pointer goes through GDI. A/B on the same video, pointer on vs GR_NO_POINTER=1: gpu wait 0.4-4.0 vs 0.6-3.8 ms avg, mft 16.5-17.6 vs 13.8-21.1 ms, so the pointer costs nothing measurable (mft/enc swing run to run with the GPU's other load). Windows LTR (GR_WIN_LTR=1, opt-in, written from the Media Foundation docs, untested until run on a PC): AVEncVideoLTRBufferControl
+     2 slots; every 6th frame (and every keyframe) is marked into alternating slots with a token that rides the record (bit1), the phone's ACK
+     comes back as 'a'+token, and 'r' becomes a frame that predicts only from the ACKed slot (AVEncVideoUseLTRFrame, record bit2). No ACKed slot
+     yet, or an encoder that refuses the setting (logs `LTR not available`): keyframe as before. Pointer-only changes redraw the last image, at most one per 16 ms (unthrottled, 90 redraws/s pushed p99 to 116 ms). Open on Windows:
      no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
    - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
@@ -93,7 +96,7 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      GR_DROP=25 (NACK can't save everything), 8 samples each: freezes per 0.5 s 1–3 either way; LTR avg
      100–193 / max 332 ms vs keyframe-only (GR_NO_LTR=1) avg 75–318 / max 626 ms. LTR halves the worst freezes;
      the typical one is still ~50 ms give-up wait + the refresh frame's own losses. Different video in the two
-     runs, so read it as a trend. Windows helper treats 'r' as 'k' (MF has GradualIntraRefresh, not tried)
+     runs, so read it as a trend. Windows helper treats 'r' as 'k' unless GR_WIN_LTR=1 (see below)
    - early refresh: ask for the LTR refresh with the 2nd NACK (~10–15 ms after loss, not 50 ms), keep repairing,
      jump to the refresh as soon as it is complete. GR_DROP=25, 11 samples: freeze avg 64–234 (mostly 100–150),
      max 317 ms vs 100–193 / 332 before: no clear gain. The wait wasn't the bottleneck: the refresh frame still
