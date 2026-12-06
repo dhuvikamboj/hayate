@@ -64,7 +64,7 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      behind the browser's video decode: waiting for the copy + NV12 conversion to finish before ProcessInput (D3D11 event
      query, 1.7 ms avg) gives 60 fps, enc 17-22 ms, capture→decoded p50/p99 30-38 / 44-48 ms, 0 loss. Also set:
      AVEncCommonRealTime + QualityVsSpeed 0 (mft in→out 25.5 → 20.8 ms before the wait). GR_NO_GPU_WAIT=1 turns the wait off,
-     GR_GPU_TIME=1 logs it. Open on Windows: PC audio underruns ~5/s (capture→played 21-27 ms), picture quality not checked,
+     GR_GPU_TIME=1 logs it. Open on Windows: picture quality not checked,
      no cursor, no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
    - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
@@ -101,7 +101,10 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
    (1.5 Mbps, no codec delay) in 5 ms AUDIO packets (type 10, no resend); phone plays it on a low-latency
    AudioTrack (`AudioPlayer.kt`), latency from AudioTrack timestamps on the synced clock. Windows: WASAPI loopback of
    the default output (Windows converts to 48 kHz float stereo), ~10 ms engine-period buffers, QPC timestamps;
-   runs on a real PC (capture→played 21-27 ms, but ~5 underruns/s there: not fixed).
+   runs on a real PC: capture→played 24 ms p50/p99 24.4/24.5, 0 lost, 0 dropped.
+   GR_AUDIO_LOG=1 on the host: WASAPI gives exactly 100 buffers (48,000 frames) per second, max gap 12 ms, stdout wait
+   ≤0.3 ms, so delivery is clean. The phone's underrun counter still rises ~6/s (same as the Mac, which sounds clean)
+   while its queue stays ~33 ms: treated as a counter artifact, not starvation.
    - SCK hands audio over in 20 ms buffers (960 frames), 20–37 ms after the first sample: that's the floor
    - plain playback, drop above 40 ms queued: capture→played 58–66 ms but ~70 underruns/s (crackle): 20 ms
      bursts arriving up to 17 ms late run the track dry
