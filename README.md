@@ -11,7 +11,7 @@ Phone (Android) as a low-latency gamepad for Windows/macOS. Learning project: me
 - `server/src/bin/capture/` — Windows capture.exe, same contract as the Swift helper: DXGI Desktop Duplication
   → D3D11 video processor (scale + NV12) → the GPU's hardware H.264 encoder via Media Foundation (NVENC, AMD
   AMF or Intel Quick Sync, whichever the display GPU has), low-latency mode. Built by `cargo build` on Windows;
-  the server starts it from next to server.exe. No cursor in the image yet. Also sends system audio (WASAPI loopback).
+  the server starts it from next to server.exe. The pointer is blended on as a second video-processor stream (shape + position from Desktop Duplication). Also sends system audio (WASAPI loopback).
 - `app/` — Flutter Android app. Sends full pad state over UDP on every touch change plus a 250 Hz
   heartbeat; shows RTT p50/p99/max, loss, host inject time, touch→send.
 
@@ -66,8 +66,8 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      AVEncCommonRealTime + QualityVsSpeed 0 (mft in→out 25.5 → 20.8 ms before the wait). GR_NO_GPU_WAIT=1 turns the wait off,
      GR_GPU_TIME=1 logs it. Picture checked on the phone: YouTube's #0f0f0f / #121212 backgrounds arrive as 16 / 19 (no crushed or lifted
      blacks, so the BT.709 limited-range setup is right), text sharp, skin tones, red badges and green cash natural
-     (white end only checked on thin text, max 223). Open on Windows:
-     no cursor, no LTR (loss falls back to keyframes)
+     (white end only checked on thin text, max 223). Pointer overlay written, not yet tested on a PC (invert/XOR shapes like the I-beam are approximated). Open on Windows:
+     no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
    - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
    - NACK retransmit (host keeps 32 frames, phone asks for missing packets after 2 ms quiet, keyframe only
