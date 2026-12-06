@@ -31,7 +31,8 @@ cd server && cargo run --release
 cd app && flutter run --release
 ```
 
-Windows: install Rust (rustup, MSVC toolchain) and the ViGEmBus driver, copy this folder over, then in `server`:
+Windows: install Rust (rustup, MSVC toolchain) and the ViGEmBus driver (retired and archived Nov 2023, but the v1.22.0 installer is still on its GitHub releases page and
+existing installs keep working; nothing else here creates the virtual pad), copy this folder over, then in `server`:
 `cargo build --release` (builds server.exe *and* capture.exe; `cargo run` alone builds only the server) and
 `cargo run --release`. Allow it through Windows Firewall (UDP 7777) when asked.
 
