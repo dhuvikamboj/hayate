@@ -142,7 +142,16 @@ impl Video {
     }
 
     fn send(&self, pkt: &[u8], dest: SocketAddr) -> u32 {
-        if self.loss.lock().unwrap().drop_next() {
+        self.send_with(pkt, dest, true)
+    }
+
+    /// Audio shares the pacer and the GR_RATE link with video but not GR_DROP (which is for testing video recovery).
+    fn send_audio(&self, pkt: &[u8], dest: SocketAddr) -> u32 {
+        self.send_with(pkt, dest, false)
+    }
+
+    fn send_with(&self, pkt: &[u8], dest: SocketAddr, lossy: bool) -> u32 {
+        if lossy && self.loss.lock().unwrap().drop_next() {
             return 0;
         }
         if let Some(p) = &self.pacer {
@@ -256,7 +265,7 @@ fn sender(stdout: impl Read, v: &Video) {
                 pkt.extend_from_slice(&now_us().to_le_bytes());
                 pkt.extend_from_slice(chunk);
                 audio_seq = audio_seq.wrapping_add(1);
-                let e = v.send(&pkt, dest);
+                let e = v.send_audio(&pkt, dest);
                 v.stats.lock().unwrap().send_err += e;
             }
             continue;
