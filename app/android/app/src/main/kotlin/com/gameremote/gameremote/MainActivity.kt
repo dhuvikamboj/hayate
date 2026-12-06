@@ -96,7 +96,7 @@ class MainActivity : FlutterActivity() {
     private val gyroListener = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent) {
             val flip = if (display?.rotation == android.view.Surface.ROTATION_270) -1f else 1f
-            input?.onGyro(-e.values[0] * flip, e.values[1] * flip)
+            input?.onGyro(e.values[0] * flip, e.values[1] * flip)
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
