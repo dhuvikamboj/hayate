@@ -55,7 +55,8 @@ struct State {
     times: (u64, u64), // t_cap, t_del of the frame inside the encoder
     dropped: u32,
     warned_hold: bool,
-    flushed: bool, // the held frame was already pushed out with a duplicate (no newer frame came)
+    flushed: bool,
+    dbg: (u32, u32, f64, f64), // per second: real submits, duplicate submits, sum MFT ms, max MFT ms // the held frame was already pushed out with a duplicate (no newer frame came)
 }
 
 /// The NVIDIA encoder (measured: 50-66 ms per frame, 20 fps) holds each frame until the next input arrives, whatever
@@ -193,6 +194,7 @@ pub fn run() -> Result<()> {
                 dropped: 0,
                 warned_hold: false,
                 flushed: false,
+                dbg: (0, 0, 0.0, 0.0),
             }),
         }));
         eprintln!("capture: {sw}x{sh} -> {w}x{h} {fps} fps {} Mbps, encoder {name}", bitrate / 1_000_000);
@@ -397,12 +399,14 @@ impl Pipe {
         let f = match st.pending.take() {
             Some(f) => {
                 st.flushed = false;
+                st.dbg.0 += 1;
                 f
             }
             // Idle screen: nothing newer will come, so feed the same picture again (once) to release the held one.
             None => match st.last {
                 Some(idx) if st.busy_since.is_some() && !st.flushed => {
                     st.flushed = true;
+                    st.dbg.1 += 1;
                     Frame { idx, t_cap: st.times.0, t_del: st.times.1 }
                 }
                 _ => return,
@@ -453,13 +457,23 @@ impl Pipe {
                 }
                 let (t_cap, t_del) = {
                     let mut st = self.st.lock().unwrap();
+                    if let Some(b) = st.busy_since {
+                        let ms = b.elapsed().as_secs_f64() * 1000.0;
+                        st.dbg.2 += ms;
+                        st.dbg.3 = st.dbg.3.max(ms);
+                    }
                     st.busy_since = None;
                     let t = st.times;
                     self.try_submit(&mut st);
-                    if st.dropped > 0 && last_log.elapsed() > Duration::from_secs(1) {
+                    if last_log.elapsed() > Duration::from_secs(1) {
+                        let d = st.dbg;
+                        eprintln!("capture: mft in->out avg {:.1} max {:.1} ms; submits {} real + {} duplicate; need {}", d.2 / (d.0 + d.1).max(1) as f64, d.3, d.0, d.1, st.need);
+                        st.dbg = (0, 0, 0.0, 0.0);
+                        last_log = Instant::now();
+                    }
+                    if st.dropped > 0 {
                         eprintln!("capture: encoder busy: dropped {} stale frame(s)", st.dropped);
                         st.dropped = 0;
-                        last_log = Instant::now();
                     }
                     t
                 };
