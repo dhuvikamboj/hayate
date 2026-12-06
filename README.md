@@ -31,8 +31,9 @@ cd server && cargo run --release
 cd app && flutter run --release
 ```
 
-Windows: install Rust (rustup, MSVC toolchain) and the ViGEmBus driver, copy this folder over, then the same
-`cd server && cargo run --release` in a terminal. Allow it through Windows Firewall (UDP 7777) when asked.
+Windows: install Rust (rustup, MSVC toolchain) and the ViGEmBus driver, copy this folder over, then in `server`:
+`cargo build --release` (builds server.exe *and* capture.exe; `cargo run` alone builds only the server) and
+`cargo run --release`. Allow it through Windows Firewall (UDP 7777) when asked.
 
 Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5 GHz WiFi, or USB tethering (use the tether IP).
 

@@ -185,7 +185,7 @@ pub fn start(sock: UdpSocket) -> Option<Arc<Video>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| eprintln!("video: cannot start {bin}: {e}"))
+        .map_err(|e| eprintln!("video: cannot start {bin}: {e} (Windows: run `cargo build --release` once, `cargo run` skips capture.exe)"))
         .ok()?;
     let video = Arc::new(Video {
         dest: Mutex::new(None),
