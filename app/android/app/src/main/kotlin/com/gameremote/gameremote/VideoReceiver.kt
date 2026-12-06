@@ -23,9 +23,11 @@ class VideoReceiver(
     private val host: InetAddress,
     private val port: Int,
     private val surface: Surface,
+    pin: String,
     private val onVideoSize: (Int, Int) -> Unit,
 ) {
     @Volatile private var running = true
+    val auth = Auth(pin)
     private val sock = DatagramSocket().apply {
         receiveBufferSize = 4 shl 20 // a keyframe arrives as a burst of 100+ packets
         soTimeout = 2 // the repair timers below run between packets
@@ -124,6 +126,7 @@ class VideoReceiver(
                 val recv = nowUs()
                 val b = ByteBuffer.wrap(buf, 0, pkt.length).order(ByteOrder.LITTLE_ENDIAN)
                 when (buf[0].toInt()) {
+                    14, 16, 17 -> auth.handle(buf, pkt.length) { send(it) }
                     6 -> if (pkt.length == 24) onPong(b, recv)
                     3 -> if (pkt.length > 48) onVideo(b, pkt.length, recv)
                     10 -> if (pkt.length > 24) audio.onPacket(b, pkt.length, recv, offsetUs)

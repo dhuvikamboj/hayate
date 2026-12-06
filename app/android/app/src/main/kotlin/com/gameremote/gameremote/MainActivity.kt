@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
     private var input: InputLink? = null // Kotlin touch path (null: Flutter sends input)
     private var videoHost: String? = null
     private var videoPort = 7777
+    private var videoPin = ""
     private var lastStatsMs = 0L
     // Touch timing at the first point our code sees an event: kernel event time -> Activity dispatch.
     private val downDispatchUs = ArrayList<Long>()
@@ -61,8 +62,9 @@ class MainActivity : FlutterActivity() {
                 "start" -> {
                     videoHost = call.argument<String>("host")
                     videoPort = call.argument<Int>("port") ?: 7777
+                    videoPin = call.argument<String>("pin") ?: ""
                     if (call.argument<Boolean>("kotlinInput") == true && input == null) {
-                        input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density)
+                        input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density, videoPin)
                         startGyro()
                     }
                     startVideo()
@@ -83,7 +85,9 @@ class MainActivity : FlutterActivity() {
                     val now = SystemClock.elapsedRealtime()
                     val window = ((now - lastStatsMs) / 1000.0).coerceAtLeast(0.001)
                     lastStatsMs = now
-                    result.success((input?.let { it.takeStats() + "\n" } ?: "") +
+                    val auths = listOfNotNull(input?.auth?.status, receiver?.auth?.status)
+                    val authLine = auths.firstOrNull { it == "wrong PIN" } ?: auths.firstOrNull { it == "PIN required" }
+                    result.success((authLine?.let { "auth: $it\n" } ?: "") + (input?.let { it.takeStats() + "\n" } ?: "") +
                         (receiver?.takeStats(window) ?: "video: off") + "\n" + touchStats())
                 }
                 else -> result.notImplemented()
@@ -135,7 +139,7 @@ class MainActivity : FlutterActivity() {
         val host = videoHost ?: return
         val surface = videoView.holder.surface
         if (receiver != null || !surface.isValid) return
-        receiver = VideoReceiver(InetAddress.getByName(host), videoPort, surface) { w, h -> runOnUiThread { fitVideo(w, h) } }
+        receiver = VideoReceiver(InetAddress.getByName(host), videoPort, surface, videoPin) { w, h -> runOnUiThread { fitVideo(w, h) } }
     }
 
     private fun stopVideo() {

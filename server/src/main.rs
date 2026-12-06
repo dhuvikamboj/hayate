@@ -20,12 +20,15 @@
 //!     (sent when a frame can't be repaired)
 //!   NACK (type 7), BITRATE (type 8), ACK (type 9): formats in video.rs
 //!
+//! Authentication (PIN, on by default): see auth.rs. Unauthenticated packets get DENIED (type 17) and are dropped.
+//!
 //! Discovery (UDP port 7778, any interface): phone broadcasts DISCOVER 4 bytes (0 u8 type = 11  1 u8 version), the host
 //!   answers unicast HOST: 0 u8 type = 12  1 u8 version  2 u16 port (the input/video port)  4.. utf8 text
 //!   "<name>" or "<name>\n<ip>" (the ip only when GR_BIND is set: the phone must then use it, not the reply's source).
 //!
 //! All host times are now_us(): on macOS CLOCK_UPTIME_RAW, shared with the capture helper.
 
+mod auth;
 mod inject;
 mod video;
 
@@ -33,15 +36,15 @@ use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 7777;
-const TYPE_INPUT: u8 = 1;
+pub const TYPE_INPUT: u8 = 1;
 const TYPE_ECHO: u8 = 2;
 pub const TYPE_VIDEO: u8 = 3;
-const TYPE_KEYFRAME: u8 = 4;
-const TYPE_PING: u8 = 5;
+pub const TYPE_KEYFRAME: u8 = 4;
+pub const TYPE_PING: u8 = 5;
 const TYPE_PONG: u8 = 6;
-const TYPE_NACK: u8 = 7;
-const TYPE_BITRATE: u8 = 8;
-const TYPE_ACK: u8 = 9;
+pub const TYPE_NACK: u8 = 7;
+pub const TYPE_BITRATE: u8 = 8;
+pub const TYPE_ACK: u8 = 9;
 pub const TYPE_AUDIO: u8 = 10;
 const TYPE_DISCOVER: u8 = 11;
 const TYPE_HOST: u8 = 12;
@@ -220,6 +223,7 @@ fn main() {
     let no_ltr = std::env::var("GR_NO_LTR").is_ok_and(|v| v == "1"); // recover with keyframes only (A/B)
     let no_abr = std::env::var("GR_NO_ABR").is_ok_and(|v| v == "1"); // ignore the phone's bitrate requests (A/B)
 
+    let mut auth = auth::Auth::from_env();
     let mut buf = [0u8; 1500];
     let mut last_seq: Option<u32> = None;
     let mut last_arrival: Option<Instant> = None;
@@ -231,6 +235,14 @@ fn main() {
             let now = Instant::now();
             let t_host_us = now_us();
             let msg = &buf[..n];
+            match auth.check(msg, from, now) {
+                auth::Check::Allow => {}
+                auth::Check::Reply(r) => {
+                    let _ = sock.send_to(&r, from);
+                    continue;
+                }
+                auth::Check::Drop => continue,
+            }
             match (msg.first(), &video) {
                 (Some(&TYPE_PING), Some(v)) if n == 16 => {
                     v.set_dest(from);

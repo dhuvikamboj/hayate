@@ -11,6 +11,7 @@ use std::time::Duration;
 struct Shared {
     input: String,  // "pkts/s ..." line
     video: String,  // "video ..." line
+    auth: String,   // "auth: PIN 123456 ..." line, printed once at start
     log: Vec<String>,
     running: bool,
 }
@@ -46,7 +47,7 @@ impl Ui {
             std::thread::spawn(move || {
                 for line in BufReader::new(r).lines().map_while(Result::ok) {
                     let mut s = sh.lock().unwrap();
-                    if line.starts_with("pkts/s") { s.input = line.clone() } else if line.starts_with("video") { s.video = line.clone() }
+                    if line.starts_with("auth:") { s.auth = line.clone() } else if line.starts_with("pkts/s") { s.input = line.clone() } else if line.starts_with("video") { s.video = line.clone() }
                     s.log.push(line);
                     let n = s.log.len();
                     if n > 200 { s.log.drain(..n - 200); }
@@ -61,6 +62,7 @@ impl Ui {
         let mut s = self.shared.lock().unwrap();
         s.running = false;
         s.input.clear();
+        s.auth.clear();
         s.video.clear();
     }
 }
@@ -96,7 +98,7 @@ fn button(label: &'static str, color: u32) -> gpui::Div {
 impl Render for Ui {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.shared.lock().unwrap();
-        let (running, input, video) = (s.running, s.input.clone(), s.video.clone());
+        let (running, input, video, auth) = (s.running, s.input.clone(), s.video.clone(), s.auth.clone());
         let log = s.log.iter().rev().take(14).rev().cloned().collect::<Vec<_>>();
         drop(s);
         let (port, bind) = (self.port.clone(), self.bind.clone());
@@ -113,6 +115,7 @@ impl Render for Ui {
                     }))))
             .child(div().flex().gap_4().child(field("Port", &port, 0, &f0, win, cx)).child(field("Adapter IP", &bind, 1, &f1, win, cx))
                 .child(div().text_xs().text_color(rgb(0x8a93a6)).child("blank = default port / all adapters; applies on Start")))
+            .child(card("AUTH", auth.trim_start_matches("auth: ").to_string()))
             .child(card("INPUT (phone → host)", input))
             .child(card("VIDEO", video))
             .child(div().flex().flex_col().p_3().rounded_md().bg(rgb(0x0b0d12)).text_xs().text_color(rgb(0x9aa4b5)).flex_grow()

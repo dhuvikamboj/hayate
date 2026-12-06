@@ -28,6 +28,7 @@ class ConnectPage extends StatefulWidget {
 
 class _ConnectPageState extends State<ConnectPage> {
   final _ip = TextEditingController();
+  final _pin = TextEditingController();
   Settings _s = Settings();
   String? _error;
   bool _loaded = false;
@@ -41,10 +42,15 @@ class _ConnectPageState extends State<ConnectPage> {
       (s) => setState(() {
         _s = s;
         _loaded = true;
-        if (s.hosts.isNotEmpty) _ip.text = s.hosts.first;
+        if (s.hosts.isNotEmpty) _fill(s.hosts.first);
       }),
     );
     _scan();
+  }
+
+  void _fill(String host) {
+    _ip.text = host;
+    _pin.text = _s.pins[host] ?? '';
   }
 
   Future<void> _scan() async {
@@ -59,7 +65,8 @@ class _ConnectPageState extends State<ConnectPage> {
   }
 
   Future<void> _connect([String? text]) async {
-    final t = (text ?? _ip.text).trim();
+    if (text != null) _fill(text);
+    final t = _ip.text.trim();
     final parts = t.split(':');
     final addr = InternetAddress.tryParse(parts[0]);
     final port = parts.length > 1 ? int.tryParse(parts[1]) : hostPort;
@@ -71,11 +78,17 @@ class _ConnectPageState extends State<ConnectPage> {
     }
     setState(() => _error = null);
     _s.remember(t);
+    _s.pins[t] = _pin.text.trim();
     await _s.save();
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ControllerPage(host: addr, port: port, settings: _s),
+        builder: (_) => ControllerPage(
+          host: addr,
+          port: port,
+          settings: _s,
+          pin: _pin.text.trim(),
+        ),
       ),
     );
     if (mounted) setState(() {}); // recents order may have changed
@@ -201,6 +214,20 @@ class _ConnectPageState extends State<ConnectPage> {
                       ),
                       const SizedBox(height: 24),
                       field,
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _pin,
+                        keyboardType: TextInputType.number,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'PIN',
+                          helperText:
+                              'shown by the server at start; blank if it has auth off',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.lock_outline),
+                        ),
+                        onSubmitted: (_) => _connect(),
+                      ),
                       const SizedBox(height: 16),
                       connect,
                     ],
@@ -289,7 +316,9 @@ class ControllerPage extends StatefulWidget {
     required this.host,
     required this.port,
     required this.settings,
+    required this.pin,
   });
+  final String pin;
   final Settings settings;
   final InternetAddress host;
   final int port;
@@ -324,6 +353,7 @@ class _ControllerPageState extends State<ControllerPage> {
           'host': widget.host.address,
           'port': widget.port,
           'kotlinInput': _kotlinInput,
+          'pin': widget.pin,
         })
         .then((_) => _push());
     _statsTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
@@ -648,6 +678,43 @@ class _ControllerPageState extends State<ControllerPage> {
                 onPressed: () => _setMenu(true),
               ),
             ),
+            if (_videoStats.startsWith('auth: ') || _stats.startsWith('auth: '))
+              Positioned.fill(
+                child: Container(
+                  color: Colors.black87,
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        (_videoStats.startsWith('auth: ')
+                                        ? _videoStats
+                                        : _stats)
+                                    .split('\n')
+                                    .first
+                                    .substring(6) ==
+                                'wrong PIN'
+                            ? 'Wrong PIN'
+                            : 'This host needs a PIN',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Go back and enter the PIN the server printed.',
+                        style: TextStyle(color: Colors.white70),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Back'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (_menu) _menuPanel(box),
           ],
         );
