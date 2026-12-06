@@ -9,3 +9,8 @@ gameremote.key
 # installer build output and downloaded prerequisites
 /installer/redist/
 /installer/Output/
+
+# release signing: never commit
+key.properties
+*.jks
+*.keystore
