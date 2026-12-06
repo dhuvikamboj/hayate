@@ -64,7 +64,9 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      behind the browser's video decode: waiting for the copy + NV12 conversion to finish before ProcessInput (D3D11 event
      query, 1.7 ms avg) gives 60 fps, enc 17-22 ms, capture→decoded p50/p99 30-38 / 44-48 ms, 0 loss. Also set:
      AVEncCommonRealTime + QualityVsSpeed 0 (mft in→out 25.5 → 20.8 ms before the wait). GR_NO_GPU_WAIT=1 turns the wait off,
-     GR_GPU_TIME=1 logs it. Open on Windows: picture quality not checked,
+     GR_GPU_TIME=1 logs it. Picture checked on the phone: YouTube's #0f0f0f / #121212 backgrounds arrive as 16 / 19 (no crushed or lifted
+     blacks, so the BT.709 limited-range setup is right), text sharp, skin tones, red badges and green cash natural
+     (white end only checked on thin text, max 223). Open on Windows:
      no cursor, no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
    - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
