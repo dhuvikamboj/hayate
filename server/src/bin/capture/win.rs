@@ -261,7 +261,7 @@ pub fn run() -> Result<()> {
             if fi.LastPresentTime != 0
                 && let Some(res) = res
             {
-                ctx.CopyResource(&res.cast::<ID3D11Texture2D>()?, &bgra);
+                ctx.CopyResource(&bgra, &res.cast::<ID3D11Texture2D>()?); // (dst, src): the desktop surface is the source
                 let _ = dup.ReleaseFrame();
                 let idx = {
                     let st = pipe.st.lock().unwrap();
