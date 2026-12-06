@@ -53,7 +53,7 @@ class _ConnectPageState extends State<ConnectPage> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextField(
                 controller: _ip,
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.text, // a number pad has no ":" for ip:port
                 decoration: InputDecoration(labelText: 'Host IP[:port], default port $hostPort', errorText: _error),
                 onSubmitted: (_) => _connect(),
               ),
