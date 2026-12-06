@@ -263,15 +263,19 @@ class _ConnectPageState extends State<ConnectPage> {
                         onSubmitted: (_) => _connect(),
                       ),
                       const SizedBox(height: 16),
-                      connect,
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: _scanQr,
-                        icon: const Icon(Icons.qr_code_scanner),
-                        label: const Text('Scan QR code'),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(child: connect),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: _scanQr,
+                            icon: const Icon(Icons.qr_code_scanner),
+                            label: const Text('Scan QR'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 52),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
