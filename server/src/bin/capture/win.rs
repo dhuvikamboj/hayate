@@ -309,11 +309,17 @@ pub fn run() -> Result<()> {
             let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
             device.CreateQuery(&d, Some(&mut query))?;
         }
-        let canvas = texture(sw, sh, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE)?;
-        let mut canvas_view = None;
-        vdev.CreateVideoProcessorInputView(&canvas, &vpe, &ivd, Some(&mut canvas_view))?;
-        let canvas_view = canvas_view.unwrap();
-        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: true };
+        // The pointer is optional: if its canvas can't be set up, run without it rather than not at all.
+        let canvas = (|| -> Result<_> {
+            let t = texture(sw, sh, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)?;
+            let mut v = None;
+            vdev.CreateVideoProcessorInputView(&t, &vpe, &ivd, Some(&mut v))?;
+            Ok((t, v.unwrap()))
+        })();
+        if let Err(e) = &canvas {
+            eprintln!("capture: pointer overlay unavailable ({e}); continuing without it");
+        }
+        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: canvas.is_ok() };
         let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -360,14 +366,15 @@ pub fn run() -> Result<()> {
             if fi.PointerShapeBufferSize != 0 {
                 cur.buf.resize(fi.PointerShapeBufferSize as usize, 0);
                 let (mut need, mut si) = (0u32, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
-                if dup.GetFramePointerShape(cur.buf.len() as u32, cur.buf.as_mut_ptr().cast(), &mut need, &mut si).is_ok() {
+                if let Ok((canvas, canvas_view)) = &canvas
+                    && dup.GetFramePointerShape(cur.buf.len() as u32, cur.buf.as_mut_ptr().cast(), &mut need, &mut si).is_ok() {
                     cur.stats.1 += 1;
                     eprintln!("capture: pointer shape type {} {}x{} pitch {} ({} bytes)", si.Type, si.Width, si.Height, si.Pitch, need);
                     let (cw, ch, px) = cursor_bgra(si.Type, si.Width, si.Height, si.Pitch, &cur.buf);
                     // The processor's input views must match its input size, so shapes go into the corner of a
                     // full-size canvas and the stream's source rect picks them out.
                     let bx = D3D11_BOX { left: 0, top: 0, front: 0, right: cw.min(sw), bottom: ch.min(sh), back: 1 };
-                    ctx.UpdateSubresource(&canvas, 0, Some(&bx), px.as_ptr().cast(), cw * 4, 0);
+                    ctx.UpdateSubresource(canvas, 0, Some(&bx), px.as_ptr().cast(), cw * 4, 0);
                     cur.shape = Some((canvas.clone(), canvas_view.clone(), cw, ch));
                     moved = true;
                 }
