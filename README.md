@@ -14,6 +14,7 @@
 - A full Xbox-style pad: two sticks you can also click, D-pad, A/B/X/Y, bumpers, analog triggers, Back, Start and Guide
 - **Your own layout:** move, resize or hide any control
 - Optional tilt-to-aim
+- **Keyboard and mouse mode:** use the phone as a touchpad and keyboard for the PC (off until you allow it on the PC)
 - Fast, smooth video and sound from your PC
 - Game rumble on your phone, and a player light showing which player you are
 - Pairing by QR code or a short code

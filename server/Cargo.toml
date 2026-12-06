@@ -5,6 +5,7 @@ edition = "2024"
 default-run = "server"
 
 [dependencies]
+enigo = "0.6.1"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 hmac = "0.12"
@@ -30,9 +31,6 @@ windows = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[target."cfg(not(windows))".dependencies]
-enigo = "0.6.1"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"

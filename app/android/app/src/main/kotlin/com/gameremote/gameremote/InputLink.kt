@@ -41,6 +41,15 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     @Volatile var rumbleScale = 1f // Settings: Rumble strength, 0.1..1
     @Volatile var onRumble: ((Int, Int) -> Unit)? = null // large, small motor 0..255 each, after the strength setting (host type 19)
     @Volatile var led = -1 // player slot 0..3 of the host's virtual pad (host type 20), -1 = not known
+    // Keyboard and mouse mode (host type 21, only if the host allows it): touches drive a touchpad instead of the pad.
+    @Volatile var remote = false
+    @Volatile var remoteOn = -1 // host's answer: -1 not known, 0 refused, 1 allowed
+    @Volatile var reserveTopPx = 0f // touches starting in these bands belong to Flutter buttons, not the touchpad
+    @Volatile var reserveBottomPx = 0f
+    @Volatile var btnMask = 0 // click buttons held on the toolbar (bit0 left, bit1 right)
+    private var tpPtr = -1; private var tpX = 0f; private var tpY = 0f; private var tpDownMs = 0L; private var tpMoved = 0f
+    private var tpPeak = 0; private var tpTapMs = 0L; private var tpDrag = false; private var tpScroll = 0f; private var tpRem = floatArrayOf(0f, 0f)
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
 
     // Gyro aiming adds to the right stick. mode 0 off, 1 always, 2 only while LT is held. sens 1 = full stick at 120 deg/s.
@@ -143,9 +152,64 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     private fun hit(x: Float, y: Float) = btns.firstOrNull { hypot(x - it.x, y - it.y) <= it.r * 1.15f }
     private fun inside(z: FloatArray, x: Float, y: Float) = x >= z[0] && x < z[2] && y >= z[1] && y < z[3]
 
+    private fun raw(b: ByteArray) { auth.seal(b)?.let { runCatching { sock.send(DatagramPacket(it, it.size, host, port)) } } }
+    private fun mask() = (if (tpDrag) 1 else 0) or btnMask
+    fun sendMove(dx: Int, dy: Int, m: Int = mask()) = raw(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).put(21).put(1).put(0).putShort(dx.toShort()).putShort(dy.toShort()).put(m.toByte()).array())
+    fun sendKey(key: Int, mods: Int) = raw(byteArrayOf(21, 1, 2, key.toByte(), mods.toByte()))
+    fun sendText(t: String) { val b = t.toByteArray(); var i = 0; while (i < b.size) { var e = minOf(i + 64, b.size); while (e < b.size && (b[e].toInt() and 0xC0) == 0x80) e--; raw(byteArrayOf(21, 1, 3) + b.copyOfRange(i, e)); i = e } }
+    private fun sendScroll(dx: Int, dy: Int) = raw(byteArrayOf(21, 1, 1, dx.toByte(), dy.toByte()))
+    fun queryRemote() = raw(byteArrayOf(21, 1, 254.toByte()))
+    /** A click is sent as down, down, up, up: a lost datagram must not leave a button stuck or swallow the click. */
+    private fun click(m: Int) { for (k in 0..3) main.postDelayed({ sendMove(0, 0, if (k < 2) m or btnMask else btnMask) }, k * 18L) }
+    private val keepAlive = object : Runnable { // while a button is held, repeat its state so one lost packet cannot release it
+        override fun run() { if (running && remote && mask() != 0) { sendMove(0, 0); main.postDelayed(this, 100) } }
+    }
+    fun setButtons(m: Int) { btnMask = m; sendMove(0, 0); main.removeCallbacks(keepAlive); if (mask() != 0) main.postDelayed(keepAlive, 100) }
+    fun enterRemote(on: Boolean) {
+        remote = on; tpPtr = -1; tpDrag = false
+        if (on) { synchronized(lock) { touches.clear(); buttons = 0; lx = 0; ly = 0; rx = 0; ry = 0; lt = 0; rt = 0 }; send(); queryRemote() } else { btnMask = 0; sendMove(0, 0, 0) }
+    }
+
+    private fun padTouch(ev: MotionEvent, hPx: Int) {
+        val i = ev.actionIndex; val d = density
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val y = ev.getY(i)
+                if (y < reserveTopPx || y > hPx - reserveBottomPx) { tpPtr = -1; return }
+                tpPtr = ev.getPointerId(i); tpX = ev.getX(i); tpY = ev.getY(i); tpDownMs = ev.eventTime; tpMoved = 0f; tpPeak = 1; tpScroll = 0f; tpRem = floatArrayOf(0f, 0f)
+                if (ev.eventTime - tpTapMs < 280) { tpDrag = true; sendMove(0, 0); main.removeCallbacks(keepAlive); main.postDelayed(keepAlive, 100) } // tap, then touch again and hold: drag
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (tpPtr >= 0) { tpPeak = maxOf(tpPeak, ev.pointerCount); tpX = ev.getX(0); tpY = ev.getY(0); tpScroll = 0f }
+            MotionEvent.ACTION_MOVE -> if (tpPtr >= 0) {
+                if (ev.pointerCount >= 2) { // two fingers scroll: content follows the fingers
+                    val ny = (ev.getY(0) + ev.getY(1)) / 2; val dy = ny - tpY; tpY = ny; tpMoved += kotlin.math.abs(dy)
+                    tpScroll += dy / d / 22f // one notch per 22 dp
+                    val n = tpScroll.toInt(); if (n != 0) { tpScroll -= n; sendScroll(0, (-n).coerceIn(-100, 100)) }
+                } else {
+                    val k = ev.findPointerIndex(tpPtr); if (k < 0) return
+                    val dx = ev.getX(k) - tpX; val dy = ev.getY(k) - tpY; tpX = ev.getX(k); tpY = ev.getY(k); tpMoved += kotlin.math.abs(dx) + kotlin.math.abs(dy)
+                    val sp = hypot(dx, dy) / d; val g = 1.6f + minOf(sp / 6f, 2f) // a little acceleration: slow = precise, fast = across the screen
+                    val fx = tpRem[0] + dx / d * g; val fy = tpRem[1] + dy / d * g
+                    val ix = fx.toInt(); val iy = fy.toInt(); tpRem[0] = fx - ix; tpRem[1] = fy - iy
+                    if (ix != 0 || iy != 0) sendMove(ix, iy)
+                }
+            }
+            MotionEvent.ACTION_UP -> if (tpPtr >= 0) {
+                val tap = ev.eventTime - tpDownMs < 220 && tpMoved / d < 12f
+                if (tpDrag) { tpDrag = false; sendMove(0, 0); sendMove(0, 0) }
+                else if (tap && tpPeak == 1) { click(1); tpTapMs = ev.eventTime }
+                else if (tap && tpPeak == 2) click(2)
+                else if (tap && tpPeak >= 3) click(4)
+                tpPtr = -1
+            }
+            MotionEvent.ACTION_CANCEL -> { tpPtr = -1; if (tpDrag) { tpDrag = false; sendMove(0, 0) } }
+        }
+    }
+
     /** UI thread. [wPx]/[hPx]: the window (= Flutter view) size in pixels. */
     fun onTouch(ev: MotionEvent, wPx: Int, hPx: Int) {
         layout(wPx / density, hPx / density)
+        if (remote) { if (enabled) padTouch(ev, hPx); return }
         if (!enabled) { if (touches.isNotEmpty()) { touches.clear(); update(ev) }; return }
         val i = ev.actionIndex
         when (ev.actionMasked) {
@@ -232,6 +296,7 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
                 }
                 continue
             }
+            if (n == 4 && plain[0].toInt() == 21 && (plain[2].toInt() and 0xff) == 255) { remoteOn = plain[3].toInt(); continue } // REMOTE status [21, 1, 255, on]
             if (n == 3 && plain[0].toInt() == 20) { led = plain[2].toInt() and 0xff; continue } // LED [20, 1, slot]
             if (n != 28 || plain[0].toInt() != 2) continue
             val b = ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN)

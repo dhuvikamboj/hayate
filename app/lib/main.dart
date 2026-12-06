@@ -588,6 +588,184 @@ class _ControllerPageState extends State<ControllerPage> {
       false; // layout editor: touches move the controls instead of playing them
   String? _sel; // group being edited
   int _led = -1; // player slot of the host's virtual pad, -1 = unknown
+
+  // Keyboard and mouse mode: the touch screen becomes a touchpad (Kotlin), this page adds the bar and the keyboard.
+  bool _remote = false;
+  int _remoteOn =
+      -1; // the host's answer: -1 not known, 0 refused (host needs GR_REMOTE=1), 1 allowed
+  bool _kb = false;
+  int _mods =
+      0; // one-shot modifiers for the next key: 1 shift, 2 ctrl, 4 alt, 8 win
+  int _btns = 0; // click buttons held on the bar: 1 left, 2 right
+  double _resv = -1; // bottom band Kotlin must leave to the bar
+  static const _sentinel =
+      '        '; // a few spaces to delete, so Backspace on an empty field still produces an event
+  final _kbCtl = TextEditingController(text: _sentinel);
+  final _kbFocus = FocusNode();
+  String _kbPrev = _sentinel;
+
+  void _setRemote(bool on) {
+    setState(() {
+      _remote = on;
+      _menu = false;
+      _kb = false;
+      _mods = 0;
+      _btns = 0;
+      _remoteOn = -1;
+      _resv = -1;
+    });
+    _video.invokeMethod('remote', {'on': on, 'top': 56.0});
+    if (!on) _kbFocus.unfocus();
+    _push();
+  }
+
+  void _toggleKb() {
+    setState(() => _kb = !_kb);
+    if (_kb) {
+      _kbFocus.requestFocus();
+    } else {
+      _kbFocus.unfocus();
+    }
+  }
+
+  void _rkey(int code, [int? mods]) {
+    _video.invokeMethod('remote', {'key': code, 'mods': mods ?? _mods});
+    if (_mods != 0) setState(() => _mods = 0);
+  }
+
+  void _rtext(String t) {
+    if (t.isEmpty) return;
+    final c = t.toLowerCase().codeUnitAt(0);
+    final key = c >= 97 && c <= 122
+        ? 40 + c - 97
+        : (c >= 48 && c <= 57 ? 66 + c - 48 : 0);
+    if (_mods != 0 && t.length == 1 && key != 0)
+      return _rkey(key); // Ctrl+C and friends
+    if (t == ' ') return _rkey(14, 0);
+    _video.invokeMethod('remote', {'text': t});
+    if (_mods != 0) setState(() => _mods = 0);
+  }
+
+  void _kbChanged(String t) {
+    if (t.length < _kbPrev.length) {
+      for (var i = 0; i < _kbPrev.length - t.length; i++) {
+        _rkey(2, 0);
+      }
+    } else if (t.startsWith(_kbPrev)) {
+      _rtext(t.substring(_kbPrev.length));
+    }
+    _kbPrev = t;
+    if (t.length < 4 || t.length > 40) {
+      _kbCtl.value = const TextEditingValue(
+        text: _sentinel,
+        selection: TextSelection.collapsed(offset: 8),
+      );
+      _kbPrev = _sentinel;
+    }
+  }
+
+  void _btn(int bit, bool down) {
+    _btns = down ? _btns | bit : _btns & ~bit;
+    _video.invokeMethod('remote', {'buttons': _btns});
+    setState(() {});
+  }
+
+  Widget _remoteBar(double inset) {
+    Widget key(String label, VoidCallback tap, {bool on = false}) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 3),
+      child: on
+          ? FilledButton.tonal(
+              onPressed: tap,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(48, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              child: Text(label),
+            )
+          : OutlinedButton(
+              onPressed: tap,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(48, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              child: Text(label),
+            ),
+    );
+    Widget hold(String label, int bit) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 3),
+      child: Listener(
+        onPointerDown: (_) => _btn(bit, true),
+        onPointerUp: (_) => _btn(bit, false),
+        onPointerCancel: (_) => _btn(bit, false),
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 64, minHeight: 40),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _btns & bit != 0 ? const Color(0xFF6750A4) : Colors.white10,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(label),
+        ),
+      ),
+    );
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: inset,
+      height: 56,
+      child: Container(
+        color: const Color(0xE6101420),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Back to gamepad',
+                icon: const Icon(Icons.sports_esports),
+                onPressed: () => _setRemote(false),
+              ),
+              IconButton(
+                tooltip: 'Keyboard',
+                icon: Icon(
+                  Icons.keyboard,
+                  color: _kb ? Colors.lightBlueAccent : null,
+                ),
+                onPressed: _toggleKb,
+              ),
+              hold('Left', 1),
+              hold('Right', 2),
+              const SizedBox(width: 8),
+              key(
+                'Shift',
+                () => setState(() => _mods ^= 1),
+                on: _mods & 1 != 0,
+              ),
+              key('Ctrl', () => setState(() => _mods ^= 2), on: _mods & 2 != 0),
+              key('Alt', () => setState(() => _mods ^= 4), on: _mods & 4 != 0),
+              key('Win', () => setState(() => _mods ^= 8), on: _mods & 8 != 0),
+              const SizedBox(width: 8),
+              key('Esc', () => _rkey(4)),
+              key('Tab', () => _rkey(3)),
+              key('Enter', () => _rkey(1)),
+              key('⌫', () => _rkey(2)),
+              key('Del', () => _rkey(9)),
+              key('←', () => _rkey(5)),
+              key('↑', () => _rkey(6)),
+              key('↓', () => _rkey(8)),
+              key('→', () => _rkey(7)),
+              key('Home', () => _rkey(10)),
+              key('End', () => _rkey(11)),
+              key('PgUp', () => _rkey(12)),
+              key('PgDn', () => _rkey(13)),
+              for (var i = 1; i <= 12; i++) key('F$i', () => _rkey(19 + i)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Settings get _cfg => widget.settings;
 
   @override
@@ -607,6 +785,14 @@ class _ControllerPageState extends State<ControllerPage> {
       final led = _kotlinInput
           ? (await _video.invokeMethod<int>('led') ?? -1)
           : -1;
+      if (_remote) {
+        final r =
+            await _video.invokeMethod<int>('remote', {
+              'query': _remoteOn != 1,
+            }) ??
+            -1;
+        if (mounted && r != _remoteOn) setState(() => _remoteOn = r);
+      }
       if (!mounted) return;
       setState(() {
         _led = led;
@@ -622,6 +808,8 @@ class _ControllerPageState extends State<ControllerPage> {
   @override
   void dispose() {
     _statsTimer.cancel();
+    _kbCtl.dispose();
+    _kbFocus.dispose();
     _video.invokeMethod('stop');
     _link.close();
     super.dispose();
@@ -839,6 +1027,14 @@ class _ControllerPageState extends State<ControllerPage> {
                       label: const Text('Edit controls layout'),
                     ),
                   ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _setRemote(true),
+                      icon: const Icon(Icons.mouse),
+                      label: const Text('Keyboard & mouse mode'),
+                    ),
+                  ),
                   Flexible(
                     child: SingleChildScrollView(
                       child: Column(
@@ -974,30 +1170,79 @@ class _ControllerPageState extends State<ControllerPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.transparent,
+    resizeToAvoidBottomInset: false,
     body: LayoutBuilder(
       builder: (context, box) {
         _layout = Layout(box.biggest, _cfg.stickSize, _cfg.padLayout, _edit);
+        final inset = MediaQuery.of(context).viewInsets.bottom;
+        final resv = _remote ? 56 + inset : 0.0;
+        if (resv != _resv) {
+          _resv = resv;
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _video.invokeMethod('remote', {'bottom': resv}),
+          );
+        }
         return Stack(
           children: [
-            Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: _down,
-              onPointerMove: _move,
-              onPointerUp: _up,
-              onPointerCancel: _up,
-              child: CustomPaint(
-                size: box.biggest,
-                painter: _PadPainter(
-                  _layout!,
-                  _touches.values.toList(),
-                  _cfg.opacity,
-                  _edit ? _sel : null,
-                  _edit,
+            if (!_remote)
+              Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: _down,
+                onPointerMove: _move,
+                onPointerUp: _up,
+                onPointerCancel: _up,
+                child: CustomPaint(
+                  size: box.biggest,
+                  painter: _PadPainter(
+                    _layout!,
+                    _touches.values.toList(),
+                    _cfg.opacity,
+                    _edit ? _sel : null,
+                    _edit,
+                  ),
                 ),
               ),
-            ),
             if (_edit) _editor(box),
-            if (_cfg.showLed && _led >= 0 && _led < 4)
+            if (_remote) _remoteBar(inset),
+            if (_remote)
+              Positioned(
+                left: 0,
+                top: 0,
+                width: 1,
+                height: 1,
+                child: Opacity(
+                  opacity: 0.01,
+                  child: TextField(
+                    controller: _kbCtl,
+                    focusNode: _kbFocus,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.visiblePassword,
+                    onChanged: _kbChanged,
+                    onEditingComplete: () => _rkey(1, 0),
+                  ),
+                ),
+              ),
+            if (_remote && _remoteOn == 0)
+              Positioned(
+                top: 64,
+                left: 24,
+                right: 24,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xE6B3261E),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Text(
+                      'This PC does not allow keyboard and mouse. Start the host with GR_REMOTE=1 (or tick "Allow keyboard and mouse" in the host window).',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+            if (!_remote && _cfg.showLed && _led >= 0 && _led < 4)
               Positioned(
                 top: 9,
                 right: 12,
@@ -1053,14 +1298,15 @@ class _ControllerPageState extends State<ControllerPage> {
                   ),
                 ),
               ),
-            Positioned(
-              top: 4,
-              left: box.maxWidth / 2 - 20,
-              child: IconButton(
-                icon: const Icon(Icons.tune, color: Colors.white54, size: 22),
-                onPressed: () => _setMenu(true),
+            if (!_remote)
+              Positioned(
+                top: 4,
+                left: box.maxWidth / 2 - 20,
+                child: IconButton(
+                  icon: const Icon(Icons.tune, color: Colors.white54, size: 22),
+                  onPressed: () => _setMenu(true),
+                ),
               ),
-            ),
             if (_videoStats.startsWith('auth: ') || _stats.startsWith('auth: '))
               Positioned.fill(
                 child: Container(

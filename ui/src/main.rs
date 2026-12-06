@@ -24,7 +24,7 @@ struct Ui {
     shared: Arc<Mutex<Shared>>,
     child: Option<Child>,
     f: [String; 5], // text fields: port, adapter IP, width, fps, Mbps (blank = server default)
-    flags: [bool; 4], // authentication, fast loss recovery, adaptive bitrate, pointer
+    flags: [bool; 5], // authentication, fast loss recovery, adaptive bitrate, pointer, remote keyboard and mouse (off by default)
     focus: Vec<FocusHandle>,
     show_settings: bool,
     show_log: bool,
@@ -35,11 +35,12 @@ struct Ui {
 // Saved under these names; the labels shown are in `LABELS`.
 const FIELDS: [&str; 5] = ["Port", "Adapter IP", "Width", "FPS", "Mbps"];
 const LABELS: [&str; 5] = ["Port", "Network address", "Picture width", "Frames per second", "Max quality (Mbps)"];
-const TOGGLES: [(&str, &str); 4] = [
+const TOGGLES: [(&str, &str); 5] = [
     ("Require pairing code", "Keeps other people on your Wi-Fi out"),
     ("Fast recovery from lost data", "Smoother picture after a Wi-Fi hiccup"),
     ("Adjust quality automatically", "Lowers quality when the Wi-Fi is busy"),
     ("Show mouse pointer", "Draw the mouse pointer in the stream"),
+    ("Allow keyboard and mouse", "Lets a paired phone type and move the mouse on this PC (remote control). Off = gamepad only"),
 ];
 
 fn conf_path() -> std::path::PathBuf {
@@ -53,7 +54,7 @@ impl Ui {
             let Some((k, v)) = l.split_once('=') else { continue };
             if let Some(i) = FIELDS.iter().position(|f| f.eq_ignore_ascii_case(k)) {
                 if self.f[i].is_empty() { self.f[i] = v.to_string() }
-            } else if let Some(i) = k.strip_prefix("flag").and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < 4) {
+            } else if let Some(i) = k.strip_prefix("flag").and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < 5) {
                 self.flags[i] = v != "0";
             }
         }
@@ -109,11 +110,12 @@ impl Ui {
         }
         let mut cmd = Command::new(server_path());
         cmd.args(args).env("GR_BIND", if bind.is_empty() { "0.0.0.0" } else { bind.as_str() });
-        let [auth, ltr, abr, pointer] = self.flags;
+        let [auth, ltr, abr, pointer, remote] = self.flags;
         if !auth { cmd.env("GR_CODE", "off"); }
         if !ltr { cmd.env("GR_NO_LTR", "1").env("GR_WIN_LTR", "0"); }
         if !abr { cmd.env("GR_NO_ABR", "1"); }
         if !pointer { cmd.env("GR_NO_POINTER", "1"); }
+        if remote { cmd.env("GR_REMOTE", "1"); }
         let mut c = match cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             Ok(c) => c,
             Err(e) => { self.shared.lock().unwrap().log.push(format!("cannot start server: {e}")); return; }
@@ -270,7 +272,7 @@ impl Render for Ui {
         };
 
         let settings = show_settings.then(|| {
-            let toggles: Vec<gpui::AnyElement> = (0..4).map(|i| toggle(i, flags[i], cx).into_any_element()).collect();
+            let toggles: Vec<gpui::AnyElement> = (0..5).map(|i| toggle(i, flags[i], cx).into_any_element()).collect();
             let presets = div().flex().items_center().gap_2()
                 .child(div().text_sm().text_color(rgb(0x8a93a6)).child("Presets"))
                 .child(chip("Weak Wi-Fi").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.preset("960", "60", "8"); cx.notify(); })))
@@ -338,7 +340,7 @@ fn main() {
         let port = std::env::args().nth(1).unwrap_or_default();
         let bind = std::env::var("GR_BIND").unwrap_or_default();
         let win = cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, |_, cx| {
-            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false, show_qr: true, qr_cache: Default::default() }; u.load(); u.start(); u })
+            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true, true, true, true, false], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false, show_qr: true, qr_cache: Default::default() }; u.load(); u.start(); u })
         }).unwrap();
         // repaint 4x/s; the reader threads only touch the shared state
         cx.spawn(async move |cx| loop {

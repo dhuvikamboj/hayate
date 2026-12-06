@@ -22,6 +22,8 @@
 //!
 //! Authentication + encryption (pairing code, on by default): see auth.rs. Everything after the handshake is sealed.
 //!
+//! Remote keyboard and mouse (type 21, off unless GR_REMOTE=1): see remote.rs.
+//!
 //! Discovery (UDP port 7778, any interface): phone broadcasts DISCOVER 4 bytes (0 u8 type = 11  1 u8 version), the host
 //!   answers unicast HOST: 0 u8 type = 12  1 u8 version  2 u16 port (the input/video port)  4.. utf8 text
 //!   "<name>" or "<name>\n<ip>" (the ip only when GR_BIND is set: the phone must then use it, not the reply's source).
@@ -30,6 +32,7 @@
 
 mod auth;
 mod inject;
+mod remote;
 mod video;
 
 use std::net::UdpSocket;
@@ -228,6 +231,10 @@ fn main() {
     let no_abr = std::env::var("GR_NO_ABR").is_ok_and(|v| v == "1"); // ignore the phone's bitrate requests (A/B)
 
     let secure = auth::SECURE.get_or_init(auth::Secure::from_env);
+    let remote_on = remote::allowed();
+    let mut remote = if remote_on { remote::Remote::new().inspect_err(|e| eprintln!("remote keyboard/mouse unavailable ({e})")).ok() } else { None };
+    if remote.is_some() { println!("remote keyboard and mouse: ON (GR_REMOTE=1)"); }
+    let mut remote_told = Instant::now() - Duration::from_secs(5);
     let mut buf = [0u8; 1500];
     let mut last_seq: Option<u32> = None;
     let mut last_arrival: Option<Instant> = None;
@@ -286,6 +293,22 @@ fn main() {
                 }
                 _ => {}
             }
+            if msg.first() == Some(&remote::TYPE_REMOTE) {
+                if let Some(cmd) = remote::parse(msg) {
+                    let on = remote.is_some();
+                    match (&mut remote, cmd) {
+                        (Some(r), c) if !matches!(c, remote::Cmd::Query) => r.apply(c),
+                        _ => {}
+                    }
+                    // Tell the phone whether this PC allows it: on a QUERY, and (at most once a second) when a command was refused.
+                    if on == false && remote_told.elapsed() < Duration::from_secs(1) { continue; }
+                    if on == false || msg[2] == 254 {
+                        let _ = auth::send_to(&sock, &[remote::TYPE_REMOTE, 1, 255, on as u8], from);
+                        remote_told = Instant::now();
+                    }
+                }
+                continue;
+            }
             let Some(input) = parse(msg) else { continue };
 
             let mut inject_ns = 0;
@@ -327,6 +350,9 @@ fn main() {
         if stats_since.elapsed() >= Duration::from_secs(1) {
             if let Some(inj) = injector.as_mut() {
                 inj.idle();
+            }
+            if let Some(r) = remote.as_mut() {
+                r.idle();
             }
             if stats.applied > 0 {
                 println!(

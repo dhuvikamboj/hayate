@@ -14,3 +14,19 @@ gameremote.key
 key.properties
 *.jks
 *.keystore
+
+# video build output
+video/renders/
+video/.hyperframes/
+video/assets/music.wav
+video/Hayate-explainer.mp4
+video/.thumbnails/
+video/.waveform-cache/
+video-short/renders/
+video-short/.hyperframes/
+video-short/.thumbnails/
+video-short/.waveform-cache/
+video-short/assets/*.wav
+video-short/Hayate-short.mp4
+video/Hayate-explainer-narrated.mp4
+video/assets/narration.wav

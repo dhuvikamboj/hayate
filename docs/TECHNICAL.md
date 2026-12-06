@@ -94,6 +94,7 @@ Environment variables (the host window sets the common ones for you):
 | `GR_CODE=<code>` or `off` | Use a fixed pairing code, or turn authentication and encryption off |
 | `GR_NO_LTR=1`, `GR_WIN_LTR=0` | Recover from loss with keyframes only |
 | `GR_NO_ABR=1` | Ignore the phone's bitrate requests |
+| `GR_REMOTE=1` | Allow remote keyboard and mouse (wire type 21, see below). Off by default: a paired phone gets a gamepad, not your desktop. The host window has the same switch ("Allow keyboard and mouse") |
 | `GR_PAD_ON_DEMAND=1` | Windows: plug the virtual controller in when the phone sends input and unplug it after 10 s of silence, like a real pad. Default is plugged in from the start, which suits games that only look for controllers at launch |
 | `GR_NO_POINTER=1` | Do not draw the mouse pointer into the stream |
 | `GR_PACE=<x>` | Pace video packets at x times the target bitrate (for links that drop bursts) |
@@ -162,3 +163,13 @@ Results are logged under the tag `MTTEST`. Host-side crypto and loss-recovery lo
 - Over congested Wi-Fi the audio can underrun; a lower top bitrate and the sound-smoothing setting help.
 - The video is not designed for the internet: no NAT traversal, no relay.
 - Windows exes and the installer are not code-signed, so SmartScreen may warn.
+
+## Keyboard and mouse mode (remote control)
+
+In the in-game menu, **Keyboard & mouse mode** turns the phone into a touchpad and keyboard for the PC, so Hayate works as a simple remote-access tool on your Wi-Fi. The host must allow it (`GR_REMOTE=1`); otherwise the phone shows a notice and the host ignores the packets.
+
+- Touchpad: drag moves the pointer (with slight acceleration), tap = left click, two-finger tap = right click, three-finger tap = middle click, two-finger drag = scroll, tap then touch-and-hold = drag. The bar has Left/Right buttons you can hold, Shift/Ctrl/Alt/Win (applies to the next key), Esc, Tab, Enter, arrows, F1-F12 and the keyboard.
+- Wire (phone to host, sealed like all traffic): `[21, 1, kind, ...]` with MOVE (`i16 dx, i16 dy, u8 button mask`, the full button state every time, so one lost packet cannot leave a button stuck), SCROLL, KEY (one tap with modifier bits), TEXT (utf-8, up to 64 bytes) and QUERY. The host answers QUERY, and any refused command (at most once a second), with `[21, 1, 255, on]`.
+- A button left down because the phone went quiet is released after 1.5 s.
+- Windows uses the `enigo` crate (SendInput). Windows will not let it control elevated windows (an administrator command prompt, the UAC prompt) unless the host runs as administrator. macOS needs the Accessibility permission.
+- Not covered: clipboard, file transfer, a login screen, multiple monitors (the stream shows the primary display).

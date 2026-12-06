@@ -73,6 +73,19 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "led" -> result.success(input?.led ?: -1)
+                "remote" -> { // keyboard and mouse mode: on/off, toolbar click buttons, typed keys and text, the host's answer
+                    val d = resources.displayMetrics.density
+                    input?.let { l ->
+                        call.argument<Boolean>("on")?.let { l.enterRemote(it) }
+                        call.argument<Double>("top")?.let { l.reserveTopPx = (it * d).toFloat() }
+                        call.argument<Double>("bottom")?.let { l.reserveBottomPx = (it * d).toFloat() }
+                        call.argument<Int>("buttons")?.let { l.setButtons(it) }
+                        call.argument<Int>("key")?.let { l.sendKey(it, call.argument<Int>("mods") ?: 0) }
+                        call.argument<String>("text")?.let { l.sendText(it) }
+                        if (call.argument<Boolean>("query") == true) l.queryRemote()
+                    }
+                    result.success(input?.remoteOn ?: -1)
+                }
                 "haptic" -> {
                     // Not USAGE_TOUCH (the default for EFFECT_CLICK): Android drops those when the system's "touch feedback" is off.
                     buzz(call.argument<Int>("ms") ?: 40, call.argument<Int>("amp") ?: 255) // a linear motor needs ~40 ms to be felt; 18 ms at 78% played but was not
