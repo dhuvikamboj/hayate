@@ -68,7 +68,7 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      blacks, so the BT.709 limited-range setup is right), text sharp, skin tones, red badges and green cash natural
      (white end only checked on thin text, max 223). GDI on the whole 1080p texture cost 8-14 ms of GPU wait per frame (0.2-6 before), so only a 128x128 patch around the pointer goes through GDI. A/B on the same video, pointer on vs GR_NO_POINTER=1: gpu wait 0.4-4.0 vs 0.6-3.8 ms avg, mft 16.5-17.6 vs 13.8-21.1 ms, so the pointer costs nothing measurable (mft/enc swing run to run with the GPU's other load). Windows LTR (GR_WIN_LTR=1, opt-in, written from the Media Foundation docs, untested until run on a PC): AVEncVideoLTRBufferControl
      2 slots; every 6th frame (and every keyframe) is marked into alternating slots with a token that rides the record (bit1), the phone's ACK
-     comes back as 'a'+token, and 'r' becomes a frame that predicts only from the ACKed slot (AVEncVideoUseLTRFrame, record bit2). No ACKed slot
+     comes back as 'a'+token, and 'r' becomes a frame that predicts only from the ACKed slot (AVEncVideoUseLTRFrame = 1<<slot | 1<<16: the high word must be 1 for H.264, without it the NVIDIA MFT answers 0x80070057; record bit2). No ACKed slot
      yet, or an encoder that refuses the setting (logs `LTR not available`): keyframe as before. Pointer-only changes redraw the last image, at most one per 16 ms (unthrottled, 90 redraws/s pushed p99 to 116 ms). Open on Windows:
      no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):

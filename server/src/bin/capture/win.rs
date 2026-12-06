@@ -603,7 +603,7 @@ impl Pipe {
                     if st.ltr.refresh {
                         st.ltr.refresh = false;
                         if let Some(slot) = st.ltr.acked {
-                            match api.SetValue(&CODECAPI_AVEncVideoUseLTRFrame, &(1u32 << slot).into()) {
+                            match api.SetValue(&CODECAPI_AVEncVideoUseLTRFrame, &((1u32 << slot) | 1 << 16).into()) {
                                 Ok(()) => {
                                     (entry.1, mark, st.ltr.next_slot) = (true, true, slot ^ 1); // keep the slot we predict from
                                     st.ltr.stats.2 += 1;
