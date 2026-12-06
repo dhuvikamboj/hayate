@@ -86,6 +86,8 @@ struct Cursor {
     shape: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView, u32, u32)>,
     have_image: bool, // a desktop image was copied, so a mouse-only update has something to draw on
     logs: u32,
+    stats: (u32, u32, u32), // per second: frames with a mouse update, shape updates, pointer redraws
+    last_log: Instant,
     ok: bool,         // false after the video processor refused the second stream
 }
 
@@ -307,7 +309,7 @@ pub fn run() -> Result<()> {
             let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
             device.CreateQuery(&d, Some(&mut query))?;
         }
-        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, ok: true };
+        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: true };
         let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -342,6 +344,7 @@ pub fn run() -> Result<()> {
             // the last desktop image with the pointer moved.
             let mut moved = false;
             if fi.LastMouseUpdateTime != 0 {
+                cur.stats.0 += 1;
                 let pp = fi.PointerPosition;
                 let (np, nv) = ((pp.Position.x, pp.Position.y), pp.Visible.as_bool());
                 if (np, nv) != (cur.pos, cur.visible) {
@@ -354,6 +357,7 @@ pub fn run() -> Result<()> {
                 cur.buf.resize(fi.PointerShapeBufferSize as usize, 0);
                 let (mut need, mut si) = (0u32, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
                 if dup.GetFramePointerShape(cur.buf.len() as u32, cur.buf.as_mut_ptr().cast(), &mut need, &mut si).is_ok() {
+                    cur.stats.1 += 1;
                     eprintln!("capture: pointer shape type {} {}x{} pitch {} ({} bytes)", si.Type, si.Width, si.Height, si.Pitch, need);
                     let (cw, ch, px) = cursor_bgra(si.Type, si.Width, si.Height, si.Pitch, &cur.buf);
                     let init = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr().cast(), SysMemPitch: cw * 4, SysMemSlicePitch: 0 };
@@ -380,7 +384,14 @@ pub fn run() -> Result<()> {
             }
             let _ = dup.ReleaseFrame();
             if moved && cur.logs <= 8 { eprintln!("capture: redraw: image {} ok {} streams {}", cur.have_image, cur.ok, cur.visible && cur.shape.is_some()); }
+            if cur.last_log.elapsed() > Duration::from_secs(1) {
+                if cur.stats != (0, 0, 0) {
+                    eprintln!("capture: pointer {} mouse updates, {} shapes, {} redraws; at {:?} visible {} shape {}", cur.stats.0, cur.stats.1, cur.stats.2, cur.pos, cur.visible, cur.shape.is_some());
+                }
+                (cur.stats, cur.last_log) = ((0, 0, 0), Instant::now());
+            }
             if new_image || (moved && cur.have_image && cur.ok) {
+                if moved { cur.stats.2 += 1; }
                 let idx = {
                     let st = pipe.st.lock().unwrap();
                     (0..3).find(|&i| Some(i) != st.last && Some(i) != st.pending.map(|f| f.idx)).unwrap()
