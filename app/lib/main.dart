@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'discover.dart';
 import 'link.dart';
 import 'settings.dart';
 
@@ -30,6 +31,8 @@ class _ConnectPageState extends State<ConnectPage> {
   Settings _s = Settings();
   String? _error;
   bool _loaded = false;
+  final _found = <Found>[];
+  bool _scanning = false;
 
   @override
   void initState() {
@@ -41,6 +44,18 @@ class _ConnectPageState extends State<ConnectPage> {
         if (s.hosts.isNotEmpty) _ip.text = s.hosts.first;
       }),
     );
+    _scan();
+  }
+
+  Future<void> _scan() async {
+    setState(() {
+      _found.clear();
+      _scanning = true;
+    });
+    try {
+      await scan((f) => mounted ? setState(() => _found.add(f)) : null);
+    } catch (_) {} // no network / no permission: the list just stays empty
+    if (mounted) setState(() => _scanning = false);
   }
 
   Future<void> _connect([String? text]) async {
@@ -88,8 +103,50 @@ class _ConnectPageState extends State<ConnectPage> {
     );
     final recents = ListView(
       children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'On this network',
+                style: TextStyle(color: Colors.white54),
+              ),
+            ),
+            if (_scanning)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              IconButton(
+                icon: const Icon(Icons.refresh, size: 20),
+                onPressed: _scan,
+              ),
+          ],
+        ),
+        if (!_scanning && _found.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              'No host answered. Is the server running on this WiFi?',
+              style: TextStyle(color: Colors.white30),
+            ),
+          ),
+        for (final f in _found)
+          Card(
+            color: const Color(0xFF1E2A44),
+            child: ListTile(
+              leading: const Icon(
+                Icons.wifi_tethering,
+                color: Colors.lightBlueAccent,
+              ),
+              title: Text(f.name),
+              subtitle: Text(f.hostPort),
+              onTap: () => _connect(f.hostPort),
+            ),
+          ),
         const Padding(
-          padding: EdgeInsets.only(bottom: 8),
+          padding: EdgeInsets.only(top: 12, bottom: 8),
           child: Text('Recent hosts', style: TextStyle(color: Colors.white54)),
         ),
         if (_loaded && _s.hosts.isEmpty)

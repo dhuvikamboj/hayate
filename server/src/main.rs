@@ -20,6 +20,10 @@
 //!     (sent when a frame can't be repaired)
 //!   NACK (type 7), BITRATE (type 8), ACK (type 9): formats in video.rs
 //!
+//! Discovery (UDP port 7778, any interface): phone broadcasts DISCOVER 4 bytes (0 u8 type = 11  1 u8 version), the host
+//!   answers unicast HOST: 0 u8 type = 12  1 u8 version  2 u16 port (the input/video port)  4.. utf8 text
+//!   "<name>" or "<name>\n<ip>" (the ip only when GR_BIND is set: the phone must then use it, not the reply's source).
+//!
 //! All host times are now_us(): on macOS CLOCK_UPTIME_RAW, shared with the capture helper.
 
 mod inject;
@@ -39,6 +43,9 @@ const TYPE_NACK: u8 = 7;
 const TYPE_BITRATE: u8 = 8;
 const TYPE_ACK: u8 = 9;
 pub const TYPE_AUDIO: u8 = 10;
+const TYPE_DISCOVER: u8 = 11;
+const TYPE_HOST: u8 = 12;
+const DISCOVERY_PORT: u16 = 7778;
 pub const VERSION: u8 = 1;
 const INPUT_LEN: usize = 36;
 const ECHO_LEN: usize = 28;
@@ -158,6 +165,43 @@ struct Stats {
     inject_max: Duration,
 }
 
+fn host_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::process::Command::new("hostname").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "host".into())
+}
+
+fn host_reply(port: u16, name: &str, bind: Option<&str>) -> Vec<u8> {
+    let mut r = vec![TYPE_HOST, VERSION];
+    r.extend_from_slice(&port.to_le_bytes());
+    r.extend_from_slice(name.as_bytes());
+    if let Some(ip) = bind {
+        r.push(b'\n');
+        r.extend_from_slice(ip.as_bytes());
+    }
+    r
+}
+
+/// Answers DISCOVER broadcasts so the phone can list hosts. Own thread and socket: the main socket may be bound to one adapter,
+/// which (on Windows) would not receive broadcasts. Port busy (a second server on this PC): discovery is skipped, not fatal.
+fn discovery(port: u16, bind: Option<String>) {
+    let Ok(sock) = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) else {
+        eprintln!("discovery port {DISCOVERY_PORT} busy; this host will not be listed in the app");
+        return;
+    };
+    let reply = host_reply(port, &host_name(), bind.as_deref());
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 16];
+        while let Ok((n, from)) = sock.recv_from(&mut buf) {
+            if n >= 2 && buf[0] == TYPE_DISCOVER {
+                let _ = sock.send_to(&reply, from);
+            }
+        }
+    });
+}
+
 fn main() {
     // Without injection we still echo, so network latency can be measured on its own.
     let mut injector = inject::Injector::new()
@@ -170,6 +214,7 @@ fn main() {
     let sock = UdpSocket::bind((bind_ip.as_str(), port)).expect("bind UDP port (GR_BIND must be one of this PC's addresses)");
     sock.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     grow_buffers(&sock);
+    discovery(port, std::env::var("GR_BIND").ok());
     println!("listening on UDP {port} ({})", if injector.is_some() { inject::BACKEND } else { "measure only" });
     let video = video::start(sock.try_clone().unwrap());
     let no_ltr = std::env::var("GR_NO_LTR").is_ok_and(|v| v == "1"); // recover with keyframes only (A/B)
@@ -297,6 +342,12 @@ mod tests {
         assert!(parse(&b[..35]).is_none());
         b[1] = 9;
         assert!(parse(&b).is_none());
+    }
+
+    #[test]
+    fn host_reply_layout() {
+        assert_eq!(host_reply(7777, "PC", None), [12, 1, 0x61, 0x1e, b'P', b'C']);
+        assert_eq!(&host_reply(7771, "PC", Some("10.0.0.2"))[4..], b"PC\n10.0.0.2");
     }
 
     #[test]
