@@ -512,9 +512,9 @@ unsafe fn encoder(device: &ID3D11Device, luid: windows::Win32::Foundation::LUID,
                     eprintln!("capture: encoder setting '{what}' not applied ({e})");
                 }
             }
-            // Long-term reference frames (loss recovery without a keyframe), opt-in: GR_WIN_LTR=1. 2 slots, trust mode 1.
+            // Long-term reference frames (loss recovery without a keyframe), on by default; GR_WIN_LTR=0 turns it off. 2 slots, trust mode 1.
             // ponytail: the MF LTR values are written from the docs, untested on hardware; check the log line below.
-            if std::env::var_os("GR_WIN_LTR").is_some() {
+            if std::env::var("GR_WIN_LTR").map_or(true, |v| v != "0") {
                 match api.SetValue(&CODECAPI_AVEncVideoLTRBufferControl, &(2u32 | 1 << 16).into()) {
                     Ok(()) => ltr = true,
                     Err(e) => eprintln!("capture: LTR not available on this encoder ({e}); loss recovery uses keyframes"),
