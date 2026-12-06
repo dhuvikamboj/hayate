@@ -104,6 +104,8 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      Phone queue ("queued" is measured to the DAC, so it includes ~16 ms of Android output pipeline):
      pad 10 / drop >30 ms → capture→played p50 33–35 ms, ~16 underruns/s, drops up to 44/s;
      pad 18 / drop >40 ms → 43–46 ms, ~5 underruns/s, drops mostly 0. Kept 18/40
+   - AWDL (`sudo ifconfig awdl0 down`) matters for audio too: with it active, ~90 ms WiFi stalls give 25–33 dropped
+     packets/s, hundreds of underruns and clacking; off, it is clean. macOS brings it back now and then: re-run it
    - remaining gaps clicked (waveform jumps); a ~2 ms fade-in on the packet after any gap (underrun, drop, loss)
      made them inaudible: sounds clean at ~44 ms capture→played
 6. 🔶 Touch path (Flutter vs Kotlin). Measured split, 8 samples while touching:
