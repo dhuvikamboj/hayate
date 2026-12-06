@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'discover.dart';
 import 'link.dart';
+import 'scan_page.dart';
 import 'settings.dart';
 import 'settings_page.dart';
 
@@ -63,6 +64,22 @@ class _ConnectPageState extends State<ConnectPage> {
       await scan((f) => mounted ? setState(() => _found.add(f)) : null);
     } catch (_) {} // no network / no permission: the list just stays empty
     if (mounted) setState(() => _scanning = false);
+  }
+
+  /// gameremote://pair?h=<ip:port>&c=<code> from the host window's QR: fill both fields and connect.
+  Future<void> _scanQr() async {
+    final raw = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (_) => const ScanPage()));
+    if (raw == null || !mounted) return;
+    final q = Uri.tryParse(raw)?.queryParameters;
+    final host = q?['h'], code = q?['c'];
+    if (host == null || code == null) {
+      return setState(() => _error = 'That QR code is not from GameRemote');
+    }
+    _ip.text = host;
+    _pin.text = code;
+    await _connect();
   }
 
   Future<void> _connect([String? text]) async {
@@ -247,6 +264,15 @@ class _ConnectPageState extends State<ConnectPage> {
                       ),
                       const SizedBox(height: 16),
                       connect,
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _scanQr,
+                        icon: const Icon(Icons.qr_code_scanner),
+                        label: const Text('Scan QR code'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                      ),
                     ],
                   ),
                 ),

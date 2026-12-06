@@ -5,6 +5,8 @@
 //! turned into the server's arguments and GR_* variables on Start.
 use gpui::{FocusHandle, KeyDownEvent, App, Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size};
 use std::io::{BufRead, BufReader};
+use qrcode::{Color as QrColor, QrCode};
+use std::net::UdpSocket;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +28,7 @@ struct Ui {
     focus: Vec<FocusHandle>,
     show_settings: bool,
     show_log: bool,
+    qr: Option<String>, // what the QR shows while it is open; "" = this computer's address is unknown
 }
 
 // Saved under these names; the labels shown are in `LABELS`.
@@ -186,6 +189,32 @@ fn code_summary(line: &str) -> String {
     line.split_whitespace().skip_while(|t| *t != "code").nth(1).unwrap_or("").to_string()
 }
 
+/// This computer's LAN address: the adapter field if set, else the address the OS would use to reach the internet
+/// (a UDP connect sends nothing).
+fn lan_ip(adapter: &str) -> Option<String> {
+    if !adapter.is_empty() {
+        return Some(adapter.to_string());
+    }
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    Some(sock.local_addr().ok()?.ip().to_string())
+}
+
+fn qr_view(payload: &str) -> gpui::Div {
+    let Ok(code) = QrCode::new(payload) else { return div().child("QR code too long") };
+    let n = code.width();
+    let cols = code.to_colors();
+    let rows: Vec<gpui::Div> = (0..n)
+        .map(|y| {
+            let cells: Vec<gpui::Div> = (0..n)
+                .map(|x| div().w(px(7.)).h(px(7.)).bg(rgb(if cols[y * n + x] == QrColor::Dark { 0x000000 } else { 0xffffff })))
+                .collect();
+            div().flex().children(cells)
+        })
+        .collect();
+    div().flex().flex_col().p_3().bg(rgb(0xffffff)).rounded_md().children(rows)
+}
+
 fn chip(label: &'static str) -> gpui::Div {
     div().px_3().py_1().rounded_md().bg(rgb(0x2a3040)).text_sm().cursor_pointer().child(label)
 }
@@ -200,6 +229,20 @@ impl Render for Ui {
         let handles = self.focus.clone();
         let flags = self.flags;
         let (show_settings, show_log) = (self.show_settings, self.show_log);
+        let qr_open = self.qr.is_some();
+        let qr = self.qr.clone().map(|payload| {
+            let body: gpui::AnyElement = if payload.is_empty() {
+                div().text_sm().child("Could not find this computer's network address. Type it into Settings > Network address.").into_any_element()
+            } else {
+                div().flex().items_center().gap_4()
+                    .child(qr_view(&payload))
+                    .child(div().flex().flex_col().gap_2().w(px(300.))
+                        .child(div().child("Open GameRemote on your phone, tap Scan QR code and point the camera at this."))
+                        .child(div().text_xs().text_color(rgb(0x8a93a6)).child("The code includes your pairing code: only show it to your own phone.")))
+                    .into_any_element()
+            };
+            div().p_3().rounded_md().bg(rgb(0x1e2330)).child(body)
+        });
 
         let status = if !running {
             "Stopped".to_string()
@@ -262,8 +305,21 @@ impl Render for Ui {
             .child(div().flex().gap_2()
                 .child(button(if show_settings { "Hide settings" } else { "Settings" }, 0x3a4152)
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_settings = !this.show_settings; cx.notify(); })))
+                .child(button(if qr_open { "Hide QR" } else { "Pair with QR" }, 0x2d7ff9)
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.qr = if this.qr.is_some() { None } else {
+                            let auth = this.shared.lock().unwrap().auth.clone();
+                            let port = if this.f[0].is_empty() { "7777".to_string() } else { this.f[0].clone() };
+                            Some(match lan_ip(&this.f[1]) {
+                                Some(ip) => format!("gameremote://pair?h={ip}:{port}&c={}", if auth.contains("OFF") { String::new() } else { code_summary(&auth) }),
+                                None => String::new(),
+                            })
+                        };
+                        cx.notify();
+                    })))
                 .child(button(if show_log { "Hide log" } else { "Show log" }, 0x3a4152)
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_log = !this.show_log; cx.notify(); }))))
+            .children(qr)
             .children(settings)
             .children(details)
     }
@@ -275,7 +331,7 @@ fn main() {
         let port = std::env::args().nth(1).unwrap_or_default();
         let bind = std::env::var("GR_BIND").unwrap_or_default();
         let win = cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, |_, cx| {
-            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false }; u.load(); u.start(); u })
+            cx.new(|cx| { let mut u = Ui { shared: Default::default(), child: None, f: [port, bind, String::new(), String::new(), String::new()], flags: [true; 4], focus: (0..5).map(|_| cx.focus_handle()).collect(), show_settings: false, show_log: false, qr: None }; u.load(); u.start(); u })
         }).unwrap();
         // repaint 4x/s; the reader threads only touch the shared state
         cx.spawn(async move |cx| loop {
