@@ -299,7 +299,7 @@ pub fn run() -> Result<()> {
         if let Err(e) = &gdi {
             eprintln!("capture: pointer overlay unavailable ({e}); continuing without it");
         }
-        let mut cur = Cursor { pos: (0, 0), visible: false, have_image: false, dirty: false, last_frame: Instant::now(), logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: gdi.is_ok() };
+        let mut cur = Cursor { pos: (0, 0), visible: false, have_image: false, dirty: false, last_frame: Instant::now(), logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: gdi.is_ok() && std::env::var_os("GR_NO_POINTER").is_none() }; // GR_NO_POINTER=1: A/B the cost
         let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
