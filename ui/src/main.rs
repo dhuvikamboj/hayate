@@ -298,7 +298,9 @@ impl Render for Ui {
                     .children(log.into_iter().map(|l| div().child(l))))
         });
 
-        div().flex().flex_col().gap_3().p_4().size_full().bg(rgb(0x12151d)).text_color(rgb(0xe6e9ef))
+        // outer: fixed size, scrolls; inner: grows to its content (a flex column that is itself size_full would squash its children instead)
+        div().id("scroll").overflow_y_scroll().size_full().p_4().bg(rgb(0x12151d)).text_color(rgb(0xe6e9ef))
+          .child(div().flex().flex_col().gap_3()
             .child(div().flex().items_center().gap_3()
                 .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(rgb(if running { 0x3ecf6e } else { 0x6b7280 })))
                 .child(div().text_xl().child(if running { "Host running" } else { "Host stopped" }))
@@ -326,7 +328,7 @@ impl Render for Ui {
                     .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.show_log = !this.show_log; cx.notify(); }))))
             .children(qr)
             .children(settings)
-            .children(details)
+            .children(details))
     }
 }
 
