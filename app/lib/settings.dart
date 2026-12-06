@@ -9,6 +9,12 @@ class Settings {
   double stickSize = 1.0; // thumb travel vs the drawn ring (0.6..1.4)
   int gyroMode = 0; // 0 off, 1 always, 2 only while LT held
   double gyroSens = 1.0; // 1 = full stick at 120 deg/s
+  int maxMbps =
+      20; // stream: ceiling for the adaptive bitrate (host clamps 0.5..50)
+  int minMbps = 1; // floor
+  bool adaptive = true; // off: always ask for maxMbps
+  bool audio = true;
+  bool keepAwake = true;
   Map<String, String> pins = {}; // "ip:port" -> PIN
   List<String> hosts = []; // most recent first, "ip[:port]"
 
@@ -22,6 +28,11 @@ class Settings {
       ..stickSize = p.getDouble('stickSize') ?? 1.0
       ..gyroMode = p.getInt('gyroMode') ?? 0
       ..gyroSens = p.getDouble('gyroSens') ?? 1.0
+      ..maxMbps = p.getInt('maxMbps') ?? 20
+      ..minMbps = p.getInt('minMbps') ?? 1
+      ..adaptive = p.getBool('adaptive') ?? true
+      ..audio = p.getBool('audio') ?? true
+      ..keepAwake = p.getBool('keepAwake') ?? true
       ..pins = {
         for (final e in p.getStringList('pins') ?? <String>[])
           e.split('=').first: e.split('=').skip(1).join('='),
@@ -40,10 +51,32 @@ class Settings {
     await p.setDouble('stickSize', stickSize);
     await p.setInt('gyroMode', gyroMode);
     await p.setDouble('gyroSens', gyroSens);
+    await p.setInt('maxMbps', maxMbps);
+    await p.setInt('minMbps', minMbps);
+    await p.setBool('adaptive', adaptive);
+    await p.setBool('audio', audio);
+    await p.setBool('keepAwake', keepAwake);
     await p.setStringList('hosts', hosts);
     await p.setStringList('pins', [
       for (final e in pins.entries) '${e.key}=${e.value}',
     ]);
+  }
+
+  /// Back to defaults; hosts and pairing codes stay.
+  void reset() {
+    final d = Settings();
+    showStats = d.showStats;
+    haptics = d.haptics;
+    opacity = d.opacity;
+    deadzone = d.deadzone;
+    stickSize = d.stickSize;
+    gyroMode = d.gyroMode;
+    gyroSens = d.gyroSens;
+    maxMbps = d.maxMbps;
+    minMbps = d.minMbps;
+    adaptive = d.adaptive;
+    audio = d.audio;
+    keepAwake = d.keepAwake;
   }
 
   void remember(String host) {

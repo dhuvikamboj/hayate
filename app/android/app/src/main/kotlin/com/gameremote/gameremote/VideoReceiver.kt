@@ -67,6 +67,12 @@ class VideoReceiver(
     private var lastRepairUs = 0L
     private var newestId = 0 // newest frame any packet arrived for: older frames' holes are lost, not late
     private val rate = RateControl()
+    @Volatile private var audioOn = true
+
+    fun configure(maxKbps: Int, minKbps: Int, adaptive: Boolean, audio: Boolean) {
+        rate.configure(maxKbps, minKbps, adaptive)
+        audioOn = audio
+    }
     private val audio = AudioPlayer()
     private var lastRateSentUs = 0L
     private var lastFed = 0
@@ -133,7 +139,7 @@ class VideoReceiver(
                 when (plain[0].toInt()) {
                     6 -> if (n == 24) onPong(b, recv)
                     3 -> if (n > 48) onVideo(b, n, recv)
-                    10 -> if (n > 24) audio.onPacket(b, n, recv, offsetUs)
+                    10 -> if (audioOn && n > 24) audio.onPacket(b, n, recv, offsetUs)
                 }
             }
         } finally {

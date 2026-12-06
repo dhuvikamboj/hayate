@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'discover.dart';
 import 'link.dart';
 import 'settings.dart';
+import 'settings_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -201,12 +202,27 @@ class _ConnectPageState extends State<ConnectPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        'GameRemote',
-                        style: TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'GameRemote',
+                              style: TextStyle(
+                                fontSize: 30,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Settings',
+                            icon: const Icon(Icons.settings),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => SettingsPage(_s),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const Text(
                         'Phone gamepad + low-latency stream',
@@ -385,6 +401,11 @@ class _ControllerPageState extends State<ControllerPage> {
     'enabled': !_menu,
     'gyroMode': _cfg.gyroMode,
     'gyroSens': _cfg.gyroSens,
+    'maxKbps': _cfg.maxMbps * 1000,
+    'minKbps': _cfg.minMbps * 1000,
+    'adaptive': _cfg.adaptive,
+    'audio': _cfg.audio,
+    'keepAwake': _cfg.keepAwake,
   });
 
   void _setMenu(bool open) {

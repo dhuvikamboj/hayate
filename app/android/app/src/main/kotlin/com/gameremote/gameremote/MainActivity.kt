@@ -71,6 +71,11 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "settings" -> {
+                    receiver?.configure(
+                        call.argument<Int>("maxKbps") ?: 20_000, call.argument<Int>("minKbps") ?: 1_000,
+                        call.argument<Boolean>("adaptive") ?: true, call.argument<Boolean>("audio") ?: true)
+                    if (call.argument<Boolean>("keepAwake") ?: true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     input?.let {
                         call.argument<Double>("deadzone")?.let { v -> it.deadzone = v.toFloat() }
                         call.argument<Double>("stickScale")?.let { v -> it.stickScale = v.toFloat() }
