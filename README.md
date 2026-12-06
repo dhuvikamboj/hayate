@@ -66,7 +66,7 @@ Enter the computer's LAN IP (optionally `ip:port`) in the app. Lowest latency: 5
      AVEncCommonRealTime + QualityVsSpeed 0 (mft in→out 25.5 → 20.8 ms before the wait). GR_NO_GPU_WAIT=1 turns the wait off,
      GR_GPU_TIME=1 logs it. Picture checked on the phone: YouTube's #0f0f0f / #121212 backgrounds arrive as 16 / 19 (no crushed or lifted
      blacks, so the BT.709 limited-range setup is right), text sharp, skin tones, red badges and green cash natural
-     (white end only checked on thin text, max 223). GDI on the whole 1080p texture cost 8-14 ms of GPU wait per frame (0.2-6 before), so only a 128x128 patch around the pointer goes through GDI. Pointer-only changes redraw the last image, at most one per 16 ms (unthrottled, 90 redraws/s pushed p99 to 116 ms). Open on Windows:
+     (white end only checked on thin text, max 223). GDI on the whole 1080p texture cost 8-14 ms of GPU wait per frame (0.2-6 before), so only a 128x128 patch around the pointer goes through GDI. A/B on the same video, pointer on vs GR_NO_POINTER=1: gpu wait 0.4-4.0 vs 0.6-3.8 ms avg, mft 16.5-17.6 vs 13.8-21.1 ms, so the pointer costs nothing measurable (mft/enc swing run to run with the GPU's other load). Pointer-only changes redraw the last image, at most one per 16 ms (unthrottled, 90 redraws/s pushed p99 to 116 ms). Open on Windows:
      no LTR (loss falls back to keyframes)
 4. 🔶 Lossy networks (GR_DROP=<percent> drops video packets on the host to test):
    - keyframe-only recovery at 1% loss: freezes 44–441 ms (big keyframes get hit too, retries pile up)
