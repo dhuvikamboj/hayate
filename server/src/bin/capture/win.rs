@@ -11,7 +11,8 @@ use std::mem::ManuallyDrop;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{E_FAIL, HMODULE, RECT};
+use windows::Win32::Foundation::{E_FAIL, HMODULE};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -80,63 +81,33 @@ unsafe impl Send for Pipe {}
 unsafe impl Sync for Pipe {}
 
 struct Cursor {
-    pos: (i32, i32),
+    pos: (i32, i32), // top-left of the pointer image on the output (Desktop Duplication already applies the hotspot)
     visible: bool,
-    buf: Vec<u8>,
-    shape: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView, u32, u32)>,
     have_image: bool, // a desktop image was copied, so a mouse-only update has something to draw on
+    dirty: bool,      // pointer changed since the last frame we made
+    last_frame: Instant,
     logs: u32,
-    stats: (u32, u32, u32), // per second: frames with a mouse update, shape updates, pointer redraws
+    stats: (u32, u32, u32), // per second: frames with a mouse update, shape updates, frames made for the pointer alone
     last_log: Instant,
-    ok: bool,         // false after the video processor refused the second stream
+    ok: bool, // false after drawing it failed once
 }
 
-/// Pointer shape from Desktop Duplication -> straight BGRA (w, h, pixels).
-/// ponytail: XOR / invert pixels (I-beam) can't be done without reading the screen back: monochrome invert is drawn black,
-/// masked-color XOR pixels white.
-fn cursor_bgra(kind: u32, w: u32, h: u32, pitch: u32, buf: &[u8]) -> (u32, u32, Vec<u8>) {
-    let (w, pitch) = (w as usize, pitch as usize);
-    match kind {
-        1 => { // monochrome: AND mask rows, then XOR mask rows, 1 bit per pixel
-            let h = h as usize / 2;
-            let bit = |y: usize, x: usize| buf.get(y * pitch + x / 8).map_or(1, |b| (b >> (7 - x % 8)) & 1);
-            let mut o = Vec::with_capacity(w * h * 4);
-            for y in 0..h {
-                for x in 0..w {
-                    let px: [u8; 4] = match (bit(y, x), bit(y + h, x)) {
-                        (1, 0) => [0, 0, 0, 0],
-                        (0, 1) => [255, 255, 255, 255],
-                        _ => [0, 0, 0, 255],
-                    };
-                    o.extend_from_slice(&px);
-                }
-            }
-            (w as u32, h as u32, o)
+/// Desktop Duplication leaves the pointer out of the image. Copy the desktop into a GDI-compatible texture and let Windows
+/// draw the current cursor onto it (DrawIconEx handles alpha and invert shapes like the I-beam). Ok(false) = no cursor showing.
+unsafe fn draw_pointer(ctx: &ID3D11DeviceContext, desktop: &ID3D11Texture2D, gdi: &ID3D11Texture2D, pos: (i32, i32)) -> Result<bool> {
+    unsafe {
+        let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        GetCursorInfo(&mut ci)?;
+        if ci.flags.0 & CURSOR_SHOWING.0 == 0 || ci.hCursor.is_invalid() {
+            return Ok(false);
         }
-        4 => { // masked color: alpha 0 = opaque pixel, 0xff = XOR with the screen
-            let h = h as usize;
-            let mut o = Vec::with_capacity(w * h * 4);
-            for y in 0..h {
-                for x in 0..w {
-                    let p = buf.get(y * pitch + x * 4..y * pitch + x * 4 + 4).unwrap_or(&[0; 4]);
-                    let px: [u8; 4] = match (p[3], p[0] | p[1] | p[2]) {
-                        (0, _) => [p[0], p[1], p[2], 255],
-                        (_, 0) => [0, 0, 0, 0],
-                        _ => [255, 255, 255, 255],
-                    };
-                    o.extend_from_slice(&px);
-                }
-            }
-            (w as u32, h as u32, o)
-        }
-        _ => { // color: BGRA with real alpha
-            let h = h as usize;
-            let mut o = Vec::with_capacity(w * h * 4);
-            for y in 0..h {
-                o.extend_from_slice(buf.get(y * pitch..y * pitch + w * 4).unwrap_or(&vec![0; w * 4]));
-            }
-            (w as u32, h as u32, o)
-        }
+        ctx.CopyResource(gdi, desktop);
+        let surf: IDXGISurface1 = gdi.cast()?;
+        let hdc = surf.GetDC(false)?;
+        let r = DrawIconEx(hdc, pos.0, pos.1, HICON(ci.hCursor.0), 0, 0, 0, None, DI_NORMAL);
+        surf.ReleaseDC(None)?;
+        r?;
+        Ok(true)
     }
 }
 
@@ -309,26 +280,35 @@ pub fn run() -> Result<()> {
             let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
             device.CreateQuery(&d, Some(&mut query))?;
         }
-        // The pointer is optional: if its canvas can't be set up, run without it rather than not at all.
-        let canvas = (|| -> Result<_> {
-            let t = texture(sw, sh, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)?;
+        // The pointer is optional: if its texture can't be set up, run without it rather than not at all.
+        let gdi = (|| -> Result<_> {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: sw, Height: sh, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+                MiscFlags: D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32,
+                ..Default::default()
+            };
+            let mut t = None;
+            device.CreateTexture2D(&desc, None, Some(&mut t))?;
+            let t = t.unwrap();
             let mut v = None;
             vdev.CreateVideoProcessorInputView(&t, &vpe, &ivd, Some(&mut v))?;
             Ok((t, v.unwrap()))
         })();
-        if let Err(e) = &canvas {
+        if let Err(e) = &gdi {
             eprintln!("capture: pointer overlay unavailable ({e}); continuing without it");
         }
-        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: canvas.is_ok() };
+        let mut cur = Cursor { pos: (0, 0), visible: false, have_image: false, dirty: false, last_frame: Instant::now(), logs: 0, stats: (0, 0, 0), last_log: Instant::now(), ok: gdi.is_ok() };
         let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
-            match dup.AcquireNextFrame(HOLD_MS as u32 - 1, &mut fi, &mut res) {
-                Ok(()) => {}
+            let acquired = match dup.AcquireNextFrame(HOLD_MS as u32 - 1, &mut fi, &mut res) {
+                Ok(()) => true,
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                     pipe.try_submit(&mut pipe.st.lock().unwrap()); // lets a stuck "busy" time out
-                    continue;
+                    false
                 }
                 Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
                     // Mode change, UAC prompt, fullscreen switch: duplicate again once allowed.
@@ -347,95 +327,67 @@ pub fn run() -> Result<()> {
                     continue;
                 }
                 Err(e) => return Err(e),
-            }
+            };
             let t_del = qpc_ns(qpc());
-            // Desktop Duplication leaves the pointer out of the image: it hands over position and shape separately, and
-            // we blend the shape on as a second video-processor stream. A mouse-only update (LastPresentTime 0) redraws
-            // the last desktop image with the pointer moved.
-            let mut moved = false;
-            if fi.LastMouseUpdateTime != 0 {
-                cur.stats.0 += 1;
-                let pp = fi.PointerPosition;
-                let (np, nv) = ((pp.Position.x, pp.Position.y), pp.Visible.as_bool());
-                if (np, nv) != (cur.pos, cur.visible) {
-                    (cur.pos, cur.visible, moved) = (np, nv, true);
-                    cur.logs += 1;
-                    if cur.logs <= 8 { eprintln!("capture: pointer at {np:?} visible {nv} shape {}", cur.shape.is_some()); }
+            let mut new_image = false;
+            if acquired {
+                if fi.LastMouseUpdateTime != 0 {
+                    cur.stats.0 += 1;
+                    let pp = fi.PointerPosition;
+                    let (np, nv) = ((pp.Position.x, pp.Position.y), pp.Visible.as_bool());
+                    if (np, nv) != (cur.pos, cur.visible) {
+                        (cur.pos, cur.visible, cur.dirty) = (np, nv, true);
+                    }
                 }
-            }
-            if fi.PointerShapeBufferSize != 0 {
-                cur.buf.resize(fi.PointerShapeBufferSize as usize, 0);
-                let (mut need, mut si) = (0u32, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
-                if let Ok((canvas, canvas_view)) = &canvas
-                    && dup.GetFramePointerShape(cur.buf.len() as u32, cur.buf.as_mut_ptr().cast(), &mut need, &mut si).is_ok() {
+                if fi.PointerShapeBufferSize != 0 {
                     cur.stats.1 += 1;
-                    eprintln!("capture: pointer shape type {} {}x{} pitch {} ({} bytes)", si.Type, si.Width, si.Height, si.Pitch, need);
-                    let (cw, ch, px) = cursor_bgra(si.Type, si.Width, si.Height, si.Pitch, &cur.buf);
-                    // The processor's input views must match its input size, so shapes go into the corner of a
-                    // full-size canvas and the stream's source rect picks them out.
-                    let bx = D3D11_BOX { left: 0, top: 0, front: 0, right: cw.min(sw), bottom: ch.min(sh), back: 1 };
-                    ctx.UpdateSubresource(canvas, 0, Some(&bx), px.as_ptr().cast(), cw * 4, 0);
-                    cur.shape = Some((canvas.clone(), canvas_view.clone(), cw, ch));
-                    moved = true;
+                    cur.dirty = true;
                 }
+                if fi.LastPresentTime != 0
+                    && let Some(res) = &res
+                {
+                    ctx.CopyResource(&bgra, &res.cast::<ID3D11Texture2D>()?); // (dst, src): the desktop surface is the source
+                    (new_image, cur.have_image) = (true, true);
+                }
+                let _ = dup.ReleaseFrame();
             }
-            let new_image = fi.LastPresentTime != 0 && res.is_some();
-            if new_image {
-                ctx.CopyResource(&bgra, &res.as_ref().unwrap().cast::<ID3D11Texture2D>()?); // (dst, src): the desktop surface is the source
-                cur.have_image = true;
-            }
-            let _ = dup.ReleaseFrame();
-            if moved && cur.logs <= 8 { eprintln!("capture: redraw: image {} ok {} streams {}", cur.have_image, cur.ok, cur.visible && cur.shape.is_some()); }
             if cur.last_log.elapsed() > Duration::from_secs(1) {
                 if cur.stats != (0, 0, 0) {
-                    eprintln!("capture: pointer {} mouse updates, {} shapes, {} redraws; at {:?} visible {} shape {}", cur.stats.0, cur.stats.1, cur.stats.2, cur.pos, cur.visible, cur.shape.is_some());
+                    eprintln!("capture: pointer {} mouse updates, {} shape changes, {} pointer-only frames; at {:?} visible {} ok {}", cur.stats.0, cur.stats.1, cur.stats.2, cur.pos, cur.visible, cur.ok);
                 }
                 (cur.stats, cur.last_log) = ((0, 0, 0), Instant::now());
             }
-            if new_image || (moved && cur.have_image && cur.ok) {
-                if moved { cur.stats.2 += 1; }
+            // Pointer-only changes redraw the last desktop image, at most one per 16 ms (a 1000 Hz mouse would flood
+            // the encoder); a change that has to wait stays `dirty` and is picked up on a later pass of this loop.
+            let pointer_only = !new_image && cur.dirty && cur.have_image && cur.ok && cur.last_frame.elapsed() >= Duration::from_millis(16);
+            if new_image || pointer_only {
+                cur.dirty = false;
+                cur.last_frame = Instant::now();
+                if pointer_only { cur.stats.2 += 1; }
                 let idx = {
                     let st = pipe.st.lock().unwrap();
                     (0..3).find(|&i| Some(i) != st.last && Some(i) != st.pending.map(|f| f.idx)).unwrap()
                 };
-                let mut with_cursor = cur.ok && cur.visible && cur.shape.is_some();
-                loop {
-                    let mut streams = vec![D3D11_VIDEO_PROCESSOR_STREAM {
-                        Enable: true.into(),
-                        pInputSurface: ManuallyDrop::new(input_view.clone()),
-                        ..Default::default()
-                    }];
-                    if with_cursor {
-                        let (_, v, cw, ch) = cur.shape.as_ref().unwrap();
-                        // Clip to the screen in desktop pixels, then scale to the output.
-                        let (x0, y0) = (cur.pos.0.max(0), cur.pos.1.max(0));
-                        let (x1, y1) = ((cur.pos.0 + *cw as i32).min(sw as i32), (cur.pos.1 + *ch as i32).min(sh as i32));
-                        if x1 > x0 && y1 > y0 {
-                            let src = RECT { left: x0 - cur.pos.0, top: y0 - cur.pos.1, right: x1 - cur.pos.0, bottom: y1 - cur.pos.1 };
-                            let sc = |v: i32, to: u32, from: u32| (v as i64 * to as i64 / from as i64) as i32;
-                            let dst = RECT { left: sc(x0, w, sw), top: sc(y0, h, sh), right: sc(x1, w, sw).max(sc(x0, w, sw) + 1), bottom: sc(y1, h, sh).max(sc(y0, h, sh) + 1) };
-                            vctx.VideoProcessorSetStreamSourceRect(&vp, 1, true, Some(&src));
-                            vctx.VideoProcessorSetStreamDestRect(&vp, 1, true, Some(&dst));
-                            streams.push(D3D11_VIDEO_PROCESSOR_STREAM {
-                                Enable: true.into(),
-                                pInputSurface: ManuallyDrop::new(Some(v.clone())),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                    let n = streams.len();
-                    let r = vctx.VideoProcessorBlt(&vp, &out_views[idx], 0, &streams);
-                    for st in streams.iter_mut() {
-                        ManuallyDrop::drop(&mut st.pInputSurface);
-                    }
-                    match r {
-                        Err(e) if n == 2 => {
+                let mut view = input_view.as_ref().unwrap();
+                if cur.ok && cur.visible && let Ok((gt, gv)) = &gdi {
+                    match draw_pointer(&ctx, &bgra, gt, cur.pos) {
+                        Ok(true) => view = gv,
+                        Ok(false) => {}
+                        Err(e) => {
                             eprintln!("capture: drawing the pointer failed ({e}); continuing without it");
-                            (cur.ok, with_cursor) = (false, false);
+                            cur.ok = false;
                         }
-                        r => break r?,
                     }
                 }
+                let stream = D3D11_VIDEO_PROCESSOR_STREAM {
+                    Enable: true.into(),
+                    pInputSurface: ManuallyDrop::new(Some(view.clone())),
+                    ..Default::default()
+                };
+                let mut streams = [stream];
+                let r = vctx.VideoProcessorBlt(&vp, &out_views[idx], 0, &streams);
+                ManuallyDrop::drop(&mut streams[0].pInputSurface);
+                r?;
                 ctx.Flush();
                 if let Some(q) = &query {
                     let t0 = Instant::now();
@@ -455,7 +407,7 @@ pub fn run() -> Result<()> {
                 if st.pending.is_some() {
                     st.dropped += 1;
                 }
-                let t_cap = if fi.LastPresentTime != 0 { qpc_ns(fi.LastPresentTime) } else { t_del };
+                let t_cap = if new_image { qpc_ns(fi.LastPresentTime) } else { t_del };
                 st.pending = Some(Frame { idx, t_cap, t_del });
                 pipe.try_submit(&mut st);
             }
