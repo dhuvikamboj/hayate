@@ -97,7 +97,7 @@ On the pad, the **sliders icon** at the top opens the in-game menu. The gear on 
 |---|---|
 | **Picture and sound** | Quality presets (Weak Wi-Fi, Balanced, Best quality, Steady quality), picture size, video and audio on/off. Top quality defaults to 12 Mbps |
 | **If the picture glitches** | Fast recovery, asking for lost data again, how long to wait before a refresh, faster picture decoding, sound smoothing |
-| **Controls** | Button vibration (with length, strength and a test button), game rumble, button visibility, stick reach, ignoring small movements, tilt to aim and its sensitivity |
+| **Controls** | Button vibration (with length, strength and a test button), game rumble (with a strength slider, 10-100%), button visibility, stick reach, ignoring small movements, tilt to aim and its sensitivity |
 | **Display** | Speed info overlay, keep the screen on |
 
 The speed info overlay shows round-trip time, loss, frame rate, bitrate, a per-stage latency breakdown and audio health.

@@ -235,6 +235,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 (v) => s.rumble = v,
               ),
               _slider(
+                'Rumble strength',
+                'How hard the phone shakes when the game rumbles',
+                s.rumbleStrength.toDouble(),
+                10,
+                100,
+                9,
+                (v) => s.rumbleStrength = v.round(),
+                (v) => '${v.round()}%',
+              ),
+              _slider(
                 'Vibration length',
                 'Longer is easier to feel',
                 s.hapticMs.toDouble(),

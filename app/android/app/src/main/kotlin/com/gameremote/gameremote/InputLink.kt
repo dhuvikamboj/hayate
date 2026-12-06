@@ -40,6 +40,7 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
     @Volatile var deadzone = 0f
     @Volatile var stickScale = 1f
     @Volatile var rumbleOn = true // Settings: Game rumble
+    @Volatile var rumbleScale = 1f // Settings: Rumble strength, 0.1..1
     @Volatile var onRumble: ((Int) -> Unit)? = null // 0..255 strength; the game's rumble request (host type 19)
     @Volatile var enabled = true // false while the in-game menu is open: touches must not reach the pad under it
 
@@ -176,7 +177,7 @@ class InputLink(private val host: InetAddress, private val port: Int, private va
             try { sock.receive(p) } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { if (!running) break else continue }
             val n = auth.open(buf, p.length, plain)
             if (n == 4 && plain[0].toInt() == 19) { // RUMBLE [19, 1, large, small]
-                if (rumbleOn) onRumble?.invoke(maxOf(plain[2].toInt() and 0xff, plain[3].toInt() and 0xff))
+                if (rumbleOn) onRumble?.invoke(maxOf(plain[2].toInt() and 0xff, plain[3].toInt() and 0xff).let { if (it == 0) 0 else (it * rumbleScale).roundToInt().coerceIn(1, 255) })
                 continue
             }
             if (n != 28 || plain[0].toInt() != 2) continue

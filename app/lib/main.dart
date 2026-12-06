@@ -444,6 +444,7 @@ class _ControllerPageState extends State<ControllerPage> {
     'audioExtraMs': _cfg.audioExtraMs,
     'keepAwake': _cfg.keepAwake,
     'rumble': _cfg.rumble,
+    'rumbleStrength': _cfg.rumbleStrength,
   });
 
   void _setMenu(bool open) {

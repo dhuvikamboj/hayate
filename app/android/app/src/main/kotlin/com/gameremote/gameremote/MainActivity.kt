@@ -99,6 +99,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<Int>("gyroMode")?.let { v -> it.gyroMode = v }
                         call.argument<Double>("gyroSens")?.let { v -> it.gyroSens = v.toFloat() }
                         call.argument<Boolean>("rumble")?.let { v -> it.rumbleOn = v }
+                        call.argument<Int>("rumbleStrength")?.let { v -> it.rumbleScale = v / 100f }
                     }
                     result.success(null)
                 }
