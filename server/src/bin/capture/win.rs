@@ -428,6 +428,11 @@ impl Pipe {
             } else if ty == METransformHaveOutput.0 as u32 {
                 let Some((data, key)) = self.take_output()? else { continue };
                 let t_enc = qpc_ns(qpc());
+                static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n < 12 || n % 300 == 0 { // first-run diagnostics: are the encoder's frames really this small?
+                    eprintln!("capture: frame {n}: {} bytes key={key} head={:02x?}", data.len(), &data[..data.len().min(8)]);
+                }
                 let (t_cap, t_del) = {
                     let mut st = self.st.lock().unwrap();
                     st.busy_since = None;
