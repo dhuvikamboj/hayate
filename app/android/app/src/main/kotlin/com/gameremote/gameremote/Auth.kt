@@ -65,6 +65,8 @@ class Auth(code: String, private val tag: String, private val sendRaw: (ByteArra
     }
 
     /** Handles one received packet. Returns the length of the payload now in [out], or -1 if there is none (handshake, drop). */
+    @Volatile var drops = 0 // sealed packets rejected (replay window or bad tag)
+
     @Synchronized fun open(buf: ByteArray, len: Int, out: ByteArray): Int {
         if (len < 1) return -1
         val ty = buf[0].toInt() and 0xff
@@ -82,10 +84,10 @@ class Auth(code: String, private val tag: String, private val sendRaw: (ByteArra
             }
             0x80 -> if (len > 25 && rxKey != null) {
                 val c = readLe(buf, 1)
-                if (c < 0 || (top >= 0 && c <= top && (top - c >= 64 || (seen shr (top - c).toInt()) and 1L == 1L))) return -1
+                if (c < 0 || (top >= 0 && c <= top && (top - c >= 64 || (seen shr (top - c).toInt()) and 1L == 1L))) { drops++; return -1 }
                 dec.init(Cipher.DECRYPT_MODE, rxKey, IvParameterSpec(nonce(c)))
                 dec.updateAAD(byteArrayOf(0x80.toByte()))
-                val n = try { dec.doFinal(buf, 9, len - 9, out, 0) } catch (e: Exception) { android.util.Log.i("Auth", "$tag decrypt failed $e"); return -1 }
+                val n = try { dec.doFinal(buf, 9, len - 9, out, 0) } catch (e: Exception) { android.util.Log.i("Auth", "$tag decrypt failed $e"); drops++; return -1 }
                 if (top < 0 || c > top) { val sh = if (top < 0) 64 else minOf(c - top, 64L).toInt(); seen = (if (sh >= 64) 0L else seen shl sh) or 1L; top = c }
                 else seen = seen or (1L shl (top - c).toInt())
                 status = "ok"

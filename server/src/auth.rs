@@ -44,6 +44,21 @@ pub const OVERHEAD: usize = 1 + 8 + 16;
 pub static SECURE: OnceLock<Secure> = OnceLock::new();
 
 /// Send [plain] to [to], sealed if auth is on. A destination with no session gets nothing (video before the phone logs in).
+static SEAL_US: AtomicU64 = AtomicU64::new(0);
+static SEAL_N: AtomicU64 = AtomicU64::new(0);
+static SEAL_MAX: AtomicU64 = AtomicU64::new(0);
+
+/// Prints seal cost every 5 s while packets are being sealed (so the cost of encryption is visible, not guessed).
+fn report_seal_cost() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let (n, us, mx) = (SEAL_N.swap(0, Ordering::Relaxed), SEAL_US.swap(0, Ordering::Relaxed), SEAL_MAX.swap(0, Ordering::Relaxed));
+        if n > 0 {
+            println!("auth: sealed {} pkt/s, avg {:.1} us, max {} us", n / 5, us as f64 / n as f64, mx);
+        }
+    });
+}
+
 pub fn send_to(sock: &UdpSocket, plain: &[u8], to: SocketAddr) -> std::io::Result<usize> {
     match SECURE.get().map_or(Some(Cow::Borrowed(plain)), |s| s.seal(plain, to)) {
         Some(p) => sock.send_to(&p, to),
@@ -172,6 +187,8 @@ impl Secure {
         };
         if psk.is_none() {
             println!("auth: OFF (GR_CODE=off): anyone on the network can control this PC and watch the stream");
+        } else {
+            report_seal_cost();
         }
         Secure::new(psk)
     }
@@ -277,6 +294,7 @@ impl Secure {
         if Instant::now().duration_since(*s.last.lock().unwrap()) >= SESSION {
             return None;
         }
+        let t0 = Instant::now();
         let c = s.ctr.fetch_add(1, Ordering::Relaxed);
         let mut out = Vec::with_capacity(plain.len() + OVERHEAD);
         out.push(SEALED);
@@ -284,6 +302,10 @@ impl Secure {
         out.extend_from_slice(plain);
         let tag = s.tx.encrypt_in_place_detached(&nonce(c), &[SEALED], &mut out[9..]).ok()?;
         out.extend_from_slice(&tag);
+        let us = t0.elapsed().as_nanos() as u64 / 1000;
+        SEAL_US.fetch_add(us, Ordering::Relaxed);
+        SEAL_N.fetch_add(1, Ordering::Relaxed);
+        SEAL_MAX.fetch_max(us, Ordering::Relaxed);
         Some(Cow::Owned(out))
     }
 }

@@ -126,6 +126,8 @@ class VideoReceiver(
                 }
                 val recv = nowUs()
                 val n = auth.open(buf, pkt.length, plain)
+                val dt = nowUs() - recv
+                openUs += dt; openN++; if (dt > openMax) openMax = dt
                 if (n < 1) continue
                 val b = ByteBuffer.wrap(plain, 0, n).order(ByteOrder.LITTLE_ENDIAN)
                 when (plain[0].toInt()) {
@@ -435,6 +437,8 @@ class VideoReceiver(
     }
 
     /** Stats lines since the last call, then resets. */
+    private var openUs = 0L; private var openN = 0; private var openMax = 0L
+
     fun takeStats(windowSec: Double): String = synchronized(lock) {
         val s = stats
         fun ms(us: Long) = "%.1f".format(us / 1000.0)
@@ -457,6 +461,8 @@ class VideoReceiver(
             "depth ${s.depthMax}  nack ${s.nacked} fixed ${s.repaired} gave up ${s.gaveUp}   $decoderInfo"
         s.frames = 0; s.bytes = 0; s.skipped = 0; s.keyRequests = 0; s.refreshes = 0; s.late = 0; s.queuedFeeds = 0; s.depthMax = 0; s.nacked = 0; s.repaired = 0; s.gaveUp = 0; s.recoveries.clear()
         s.decodedTotals.clear(); s.shownTotals.clear(); s.stageSums.fill(0)
-        line + "\n" + audio.takeStats(windowSec)
+        val au = "auth ${if (auth.status == "ok") "on" else "off"} open avg ${if (openN > 0) openUs / openN else 0} max $openMax us drops ${auth.drops}"
+        openUs = 0; openN = 0; openMax = 0
+        line + "\n" + au + "\n" + audio.takeStats(windowSec)
     }
 }
