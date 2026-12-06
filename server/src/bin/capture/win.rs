@@ -85,6 +85,7 @@ struct Cursor {
     buf: Vec<u8>,
     shape: Option<(ID3D11Texture2D, ID3D11VideoProcessorInputView, u32, u32)>,
     have_image: bool, // a desktop image was copied, so a mouse-only update has something to draw on
+    logs: u32,
     ok: bool,         // false after the video processor refused the second stream
 }
 
@@ -306,7 +307,7 @@ pub fn run() -> Result<()> {
             let d = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
             device.CreateQuery(&d, Some(&mut query))?;
         }
-        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, ok: true };
+        let mut cur = Cursor { pos: (0, 0), visible: false, buf: Vec::new(), shape: None, have_image: false, logs: 0, ok: true };
         let (mut gsum, mut gmax, mut gn, mut glog) = (0.0f64, 0.0f64, 0u32, Instant::now());
         loop {
             let mut fi = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -345,12 +346,15 @@ pub fn run() -> Result<()> {
                 let (np, nv) = ((pp.Position.x, pp.Position.y), pp.Visible.as_bool());
                 if (np, nv) != (cur.pos, cur.visible) {
                     (cur.pos, cur.visible, moved) = (np, nv, true);
+                    cur.logs += 1;
+                    if cur.logs <= 8 { eprintln!("capture: pointer at {np:?} visible {nv} shape {}", cur.shape.is_some()); }
                 }
             }
             if fi.PointerShapeBufferSize != 0 {
                 cur.buf.resize(fi.PointerShapeBufferSize as usize, 0);
                 let (mut need, mut si) = (0u32, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
                 if dup.GetFramePointerShape(cur.buf.len() as u32, cur.buf.as_mut_ptr().cast(), &mut need, &mut si).is_ok() {
+                    eprintln!("capture: pointer shape type {} {}x{} pitch {} ({} bytes)", si.Type, si.Width, si.Height, si.Pitch, need);
                     let (cw, ch, px) = cursor_bgra(si.Type, si.Width, si.Height, si.Pitch, &cur.buf);
                     let init = D3D11_SUBRESOURCE_DATA { pSysMem: px.as_ptr().cast(), SysMemPitch: cw * 4, SysMemSlicePitch: 0 };
                     let desc = D3D11_TEXTURE2D_DESC {
@@ -375,6 +379,7 @@ pub fn run() -> Result<()> {
                 cur.have_image = true;
             }
             let _ = dup.ReleaseFrame();
+            if moved && cur.logs <= 8 { eprintln!("capture: redraw: image {} ok {} streams {}", cur.have_image, cur.ok, cur.visible && cur.shape.is_some()); }
             if new_image || (moved && cur.have_image && cur.ok) {
                 let idx = {
                     let st = pipe.st.lock().unwrap();
