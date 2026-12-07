@@ -14,7 +14,7 @@
 - A full Xbox-style pad: two sticks you can also click, D-pad, A/B/X/Y, bumpers, analog triggers, Back, Start and Guide
 - **Your own layout:** move, resize or hide any control
 - Optional tilt-to-aim
-- **Keyboard and mouse mode:** use the phone as a touchpad and keyboard for the PC (off until you allow it on the PC)
+- **Keyboard and mouse mode:** use the phone as a touchpad and keyboard for your PC, like a simple remote-access tool over Wi-Fi (off until you allow it on the PC)
 - Fast, smooth video and sound from your PC
 - Game rumble on your phone, and a player light showing which player you are
 - Pairing by QR code or a short code
@@ -39,6 +39,16 @@ Windows may warn about the installer because it is not code-signed: click **More
 - The **sliders icon** at the top of the pad opens the in-game menu: sound and video, quality, vibration, tilt to aim, and **Edit controls layout**.
 - To change a layout, tap a control, drag it, then use the bar at the bottom to resize, hide or reset it.
 - The **gear** on the connect screen opens full Settings: quality presets, glitch fixes, controls, rumble strength, and an optional frame-rate readout.
+
+## Keyboard and mouse mode
+
+Besides being a gamepad, the phone can control the PC like a remote desktop.
+
+1. On the PC, tick **Allow keyboard and mouse** in the host window. It is off by default, so a paired phone cannot control your PC unless you say so.
+2. On the phone, open the in-game menu (sliders icon) and tap **Keyboard & mouse mode**.
+3. Use the screen as a touchpad: drag to move, tap to click, two fingers to right-click or scroll. The bar at the bottom has Left and Right buttons, Shift/Ctrl/Alt/Win, arrows, function keys and the keyboard.
+
+The gamepad icon in the bar takes you back to the controller.
 
 ## Good to know
 

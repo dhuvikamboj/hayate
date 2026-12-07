@@ -20,10 +20,8 @@
 //! KEYFRAME request (main.rs) byte 2 bit0 = the decoder still holds acknowledged frames, so an LTR refresh
 //! will do (Mac helper; a keyframe if nothing was acknowledged).
 //!
-//! Test knobs: GR_DROP=<percent> random packet loss; GR_RATE=<Mbps> a bottleneck link whose queue holds
-//! GR_QUEUE_MS (default 200) of traffic. GR_PACE=<x>: send each frame's packets at x times the target
-//! bitrate (token bucket, 8-packet burst) instead of all at once. GR_NO_LTR=1 (main.rs): recover with keyframes
-//! only, never an LTR refresh.
+//! GR_NO_LTR=1 (main.rs): recover with keyframes only, never an LTR refresh. To test loss or a slow link use the OS
+//! (Linux `tc netem`, Windows Clumsy, macOS Network Link Conditioner).
 
 use std::io::{BufReader, Read, Write};
 use std::net::{SocketAddr, UdpSocket};
@@ -31,7 +29,6 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
-use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,33 +52,12 @@ pub struct Video {
     sock: UdpSocket,
     history: Mutex<VecDeque<(u32, Vec<Vec<u8>>)>>,
     ltr: Mutex<VecDeque<(u32, u32)>>, // (frame_id, helper's LTR token), last HISTORY frames
-    loss: Mutex<Loss>,
-    pacer: Option<Mutex<Pacer>>,
-    link: Option<Mutex<Link>>,
     pub bitrate_kbps: AtomicU32,
     bin: String,
     child: Mutex<Option<Child>>,
     width: AtomicU32,
     helper_gen: AtomicU32, // bumped per helper start: an old sender thread ending is not news
     restarted: Mutex<Instant>,
-}
-
-/// GR_DROP=<percent>: throw away that share of video packets (retransmits too) at random, to test recovery.
-struct Loss {
-    pct: f64,
-    rng: u64,
-}
-
-impl Loss {
-    fn drop_next(&mut self) -> bool {
-        if self.pct <= 0.0 {
-            return false;
-        }
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 7;
-        self.rng ^= self.rng << 17;
-        ((self.rng % 10_000) as f64) < self.pct * 100.0
-    }
 }
 
 #[derive(Default)]
@@ -153,31 +129,6 @@ impl Video {
     }
 
     fn send(&self, pkt: &[u8], dest: SocketAddr) -> u32 {
-        self.send_with(pkt, dest, true)
-    }
-
-    /// Audio shares the pacer and the GR_RATE link with video but not GR_DROP (which is for testing video recovery).
-    fn send_audio(&self, pkt: &[u8], dest: SocketAddr) -> u32 {
-        self.send_with(pkt, dest, false)
-    }
-
-    fn send_with(&self, pkt: &[u8], dest: SocketAddr, lossy: bool) -> u32 {
-        if lossy && self.loss.lock().unwrap().drop_next() {
-            return 0;
-        }
-        if let Some(p) = &self.pacer {
-            p.lock().unwrap().enqueue(pkt, dest, self.bitrate_kbps.load(Ordering::Relaxed));
-            return 0;
-        }
-        self.out(pkt, dest)
-    }
-
-    /// Onto the wire (or the simulated link).
-    fn out(&self, pkt: &[u8], dest: SocketAddr) -> u32 {
-        if let Some(link) = &self.link {
-            link.lock().unwrap().enqueue(pkt, dest);
-            return 0;
-        }
         send_retry(&self.sock, pkt, dest)
     }
 }
@@ -213,12 +164,6 @@ pub fn start(sock: UdpSocket) -> Option<Arc<Video>> {
         stats: Mutex::new(VideoStats::default()),
         history: Mutex::new(VecDeque::with_capacity(HISTORY + 1)),
         ltr: Mutex::new(VecDeque::with_capacity(HISTORY + 1)),
-        loss: Mutex::new(Loss {
-            pct: std::env::var("GR_DROP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0),
-            rng: 0x9e37_79b9_7f4a_7c15,
-        }),
-        pacer: None,
-        link: std::env::var("GR_RATE").ok().and_then(|s| s.parse().ok()).map(|mbps| Mutex::new(Link::new(sock.try_clone().unwrap(), mbps))),
         bitrate_kbps: AtomicU32::new(std::env::args().nth(4).and_then(|s| s.parse::<u32>().ok()).unwrap_or(20) * 1000),
         bin,
         width: AtomicU32::new(std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1280)),
@@ -227,11 +172,6 @@ pub fn start(sock: UdpSocket) -> Option<Arc<Video>> {
         child: Mutex::new(None),
         sock,
     });
-    let video = start_pacer(video);
-    let pct = video.loss.lock().unwrap().pct;
-    if pct > 0.0 {
-        eprintln!("video: dropping {pct}% of video packets (GR_DROP)");
-    }
     let stdout = child.stdout.take().unwrap();
     *video.child.lock().unwrap() = Some(child);
     spawn_sender(&video, stdout);
@@ -324,7 +264,7 @@ fn sender(stdout: impl Read, v: &Video) {
                 pkt.extend_from_slice(&now_us().to_le_bytes());
                 pkt.extend_from_slice(chunk);
                 audio_seq = audio_seq.wrapping_add(1);
-                let e = v.send_audio(&pkt, dest);
+                let e = v.send(&pkt, dest);
                 v.stats.lock().unwrap().send_err += e;
             }
             continue;
@@ -386,83 +326,6 @@ fn sender(stdout: impl Read, v: &Video) {
         s.capture_us += t_del.saturating_sub(t_cap);
         s.encode_us += t_enc.saturating_sub(t_del);
         s.send_err += errors;
-    }
-}
-
-/// Token bucket on a virtual clock: packets may leave at `mult` x the encoder's target bitrate, with an
-/// 8-packet burst allowance. Departure times are set at enqueue and a thread sends on time, so resends from
-/// the main thread are paced too without that thread ever sleeping.
-struct Pacer {
-    tx: Sender<(Vec<u8>, SocketAddr, u64)>,
-    mult: f64,
-    free_at: f64, // virtual time the bucket is empty again
-}
-
-const PACE_BURST: f64 = 8.0 * 1400.0;
-
-impl Pacer {
-    fn enqueue(&mut self, pkt: &[u8], dest: SocketAddr, target_kbps: u32) {
-        let bytes_per_us = self.mult * target_kbps as f64 / 8000.0;
-        let now = now_us() as f64;
-        let start = self.free_at.max(now - PACE_BURST / bytes_per_us);
-        self.free_at = start + pkt.len() as f64 / bytes_per_us;
-        let _ = self.tx.send((pkt.to_vec(), dest, start.max(now) as u64));
-    }
-}
-
-fn start_pacer(mut video: Arc<Video>) -> Arc<Video> {
-    let Some(mult) = std::env::var("GR_PACE").ok().and_then(|s| s.parse::<f64>().ok()) else { return video };
-    eprintln!("video: pacing at {mult}x the target bitrate (GR_PACE)");
-    let (tx, rx) = channel::<(Vec<u8>, SocketAddr, u64)>();
-    Arc::get_mut(&mut video).unwrap().pacer = Some(Mutex::new(Pacer { tx, mult, free_at: 0.0 }));
-    let v = video.clone();
-    std::thread::spawn(move || {
-        for (pkt, dest, leave_us) in rx {
-            let now = now_us();
-            if leave_us > now {
-                std::thread::sleep(Duration::from_micros(leave_us - now));
-            }
-            v.out(&pkt, dest);
-        }
-    });
-    video
-}
-
-/// A simulated slow link: packets leave at `mbps`, queueing behind each other like in a router; a packet that
-/// would wait longer than the queue holds is dropped (tail drop), as a real router's full buffer does.
-struct Link {
-    tx: Sender<(Vec<u8>, SocketAddr, u64)>,
-    bytes_per_us: f64,
-    queue_us: f64,
-    free_at: f64, // when the link finishes everything already queued (now_us scale)
-}
-
-impl Link {
-    fn new(sock: UdpSocket, mbps: f64) -> Link {
-        let queue_ms: f64 = std::env::var("GR_QUEUE_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(200.0);
-        eprintln!("video: simulating a {mbps} Mbps link with a {queue_ms} ms queue (GR_RATE, GR_QUEUE_MS)");
-        let (tx, rx) = channel::<(Vec<u8>, SocketAddr, u64)>();
-        std::thread::spawn(move || {
-            for (pkt, dest, leave_us) in rx {
-                let now = now_us();
-                if leave_us > now {
-                    std::thread::sleep(Duration::from_micros(leave_us - now));
-                }
-                send_retry(&sock, &pkt, dest);
-            }
-        });
-        Link { tx, bytes_per_us: mbps / 8.0, queue_us: queue_ms * 1000.0, free_at: 0.0 }
-    }
-
-    /// The departure time is decided here, at enqueue, so the queue length is known and tail drop works.
-    fn enqueue(&mut self, pkt: &[u8], dest: SocketAddr) {
-        let now = now_us() as f64;
-        let start = self.free_at.max(now);
-        if start - now > self.queue_us {
-            return;
-        }
-        self.free_at = start + pkt.len() as f64 / self.bytes_per_us;
-        let _ = self.tx.send((pkt.to_vec(), dest, self.free_at as u64));
     }
 }
 

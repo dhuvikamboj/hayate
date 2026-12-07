@@ -97,9 +97,7 @@ Environment variables (the host window sets the common ones for you):
 | `GR_REMOTE=1` | Allow remote keyboard and mouse (wire type 21, see below). Off by default: a paired phone gets a gamepad, not your desktop. The host window has the same switch ("Allow keyboard and mouse") |
 | `GR_PAD_ON_DEMAND=1` | Windows: plug the virtual controller in when the phone sends input and unplug it after 10 s of silence, like a real pad. Default is plugged in from the start, which suits games that only look for controllers at launch |
 | `GR_NO_POINTER=1` | Do not draw the mouse pointer into the stream |
-| `GR_PACE=<x>` | Pace video packets at x times the target bitrate (for links that drop bursts) |
 | `GR_AUDIO=sck` | macOS: use ScreenCaptureKit audio instead of the Core Audio tap |
-| `GR_DROP=<percent>`, `GR_RATE=<Mbps>`, `GR_QUEUE_MS=<ms>` | Simulate packet loss or a slow link for testing |
 | `GR_CAPTURE=<program>` | Use another capture program that writes the same records |
 
 ## Security
@@ -156,7 +154,7 @@ Results are logged under the tag `MTTEST`. Host-side crypto and loss-recovery lo
 
 ## Limits
 
-- Android phones only. There is no iOS client.
+- Android phones only. There is no iOS client (the iOS scaffold was removed).
 - The Windows host is the main target. The Mac host sends keyboard and mouse input and has no rumble, player light, L3, R3 or Guide.
 - One phone at a time, one virtual controller.
 - Rumble has only been checked on one phone.

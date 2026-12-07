@@ -63,7 +63,7 @@ class MainActivity : FlutterActivity() {
                     videoHost = call.argument<String>("host")
                     videoPort = call.argument<Int>("port") ?: 7777
                     videoPin = call.argument<String>("pin") ?: ""
-                    if (call.argument<Boolean>("kotlinInput") == true && input == null) {
+                    if (input == null) {
                         input = InputLink(InetAddress.getByName(videoHost), videoPort, resources.displayMetrics.density, videoPin).also { l ->
                             l.onRumble = { large, small -> rumble.set(large, small) }
                         }

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'discover.dart';
-import 'link.dart';
 import 'scan_page.dart';
 import 'settings.dart';
 import 'settings_page.dart';
@@ -454,15 +453,11 @@ class ControllerPage extends StatefulWidget {
   State<ControllerPage> createState() => _ControllerPageState();
 }
 
+const hostPort = 7777;
 const _video = MethodChannel('gameremote/video');
-// Input is sent from Kotlin (InputLink.kt, before Flutter sees the touch). --dart-define=FLUTTER_INPUT=true sends it
-// from Dart instead (lib/link.dart), for A/B. Either way Flutter draws the pad.
-const _kotlinInput = !bool.fromEnvironment('FLUTTER_INPUT');
 
+// Input is sent from Kotlin (InputLink.kt, before Flutter sees the touch); Flutter only draws the pad.
 class _ControllerPageState extends State<ControllerPage> {
-  late final Link _link = _kotlinInput
-      ? Link(widget.host, widget.port)
-      : (Link(widget.host, widget.port)..start());
   final _touches = <int, _Touch>{};
 
   List<double> _grp(String g) => _cfg.padLayout[g] ?? [...kPadDefault];
@@ -578,9 +573,7 @@ class _ControllerPageState extends State<ControllerPage> {
     );
   }
 
-  final _next = PadState();
   Layout? _layout;
-  String _stats = 'connecting…';
   String _videoStats = '';
   late final Timer _statsTimer;
   bool _menu = false;
@@ -776,15 +769,12 @@ class _ControllerPageState extends State<ControllerPage> {
         .invokeMethod('start', {
           'host': widget.host.address,
           'port': widget.port,
-          'kotlinInput': _kotlinInput,
           'pin': widget.pin,
         })
         .then((_) => _push());
     _statsTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       final v = await _video.invokeMethod<String>('stats') ?? '';
-      final led = _kotlinInput
-          ? (await _video.invokeMethod<int>('led') ?? -1)
-          : -1;
+      final led = await _video.invokeMethod<int>('led') ?? -1;
       if (_remote) {
         final r =
             await _video.invokeMethod<int>('remote', {
@@ -796,10 +786,6 @@ class _ControllerPageState extends State<ControllerPage> {
       if (!mounted) return;
       setState(() {
         _led = led;
-        _stats = _kotlinInput
-            ? ''
-            : _link
-                  .takeStats(); // Kotlin's input line comes with the video stats
         _videoStats = v;
       });
     });
@@ -811,7 +797,6 @@ class _ControllerPageState extends State<ControllerPage> {
     _kbCtl.dispose();
     _kbFocus.dispose();
     _video.invokeMethod('stop');
-    _link.close();
     super.dispose();
   }
 
@@ -891,51 +876,9 @@ class _ControllerPageState extends State<ControllerPage> {
     if (_touches.remove(e.pointer) != null) _update(e);
   }
 
-  void _update(PointerEvent? e) {
-    final s = _next
-      ..buttons = 0
-      ..lx = 0
-      ..ly = 0
-      ..rx = 0
-      ..ry = 0
-      ..lt = 0
-      ..rt = 0;
-    for (final t in _touches.values) {
-      s.buttons |= t.btn?.mask ?? 0;
-      if (t.trig != null) {
-        final l = _layout!;
-        if (t.trig == 0) {
-          s.lt = math.max(s.lt, Layout.trigValue(l.trigL, t.pos.dy));
-        } else {
-          s.rt = math.max(s.rt, Layout.trigValue(l.trigR, t.pos.dy));
-        }
-      }
-      if (t.stick != null) {
-        var v = (t.pos - t.origin) / _layout!.stickRs[t.stick!];
-        if (v.distance > 1) v = v / v.distance;
-        final dz = _cfg.deadzone, d = v.distance;
-        if (dz > 0 && d > 0)
-          v =
-              v *
-              ((d <= dz ? 0 : (d - dz) / (1 - dz)) /
-                  d); // same radial dead zone as InputLink.kt
-        final x = (v.dx * 32767).round(), y = (-v.dy * 32767).round();
-        if (t.stick == 0) {
-          s.lx = x;
-          s.ly = y;
-        } else {
-          s.rx = x;
-          s.ry = y;
-        }
-      }
-    }
-    if (s.sameAs(_link.pad)) return;
-    s.touchUs = e?.timeStamp.inMicroseconds ?? 0;
-    _link.pad.copyFrom(s);
-    _link
-        .sendNow(); // send before repainting: the network is the hot path, pixels are not
-    setState(() {});
-  }
+  void _update(PointerEvent? e) => setState(
+    () {},
+  ); // Kotlin sends the input; this only repaints the pressed state
 
   Widget _menuPanel(BoxConstraints box) {
     Widget slider(
@@ -1288,7 +1231,7 @@ class _ControllerPageState extends State<ControllerPage> {
                 right: 0,
                 child: IgnorePointer(
                   child: Text(
-                    _stats.isEmpty ? _videoStats : '$_stats\n$_videoStats',
+                    _videoStats,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 11,
@@ -1307,7 +1250,7 @@ class _ControllerPageState extends State<ControllerPage> {
                   onPressed: () => _setMenu(true),
                 ),
               ),
-            if (_videoStats.startsWith('auth: ') || _stats.startsWith('auth: '))
+            if (_videoStats.startsWith('auth: '))
               Positioned.fill(
                 child: Container(
                   color: Colors.black87,
@@ -1316,12 +1259,7 @@ class _ControllerPageState extends State<ControllerPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        (_videoStats.startsWith('auth: ')
-                                        ? _videoStats
-                                        : _stats)
-                                    .split('\n')
-                                    .first
-                                    .substring(6) ==
+                        _videoStats.split('\n').first.substring(6) ==
                                 'wrong code'
                             ? 'Wrong pairing code'
                             : 'This host needs a pairing code',
