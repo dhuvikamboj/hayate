@@ -78,7 +78,14 @@ pub fn now_us() -> u64 {
     }
     (t as u128 * 1_000_000 / f as u128) as u64
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+/// Linux: CLOCK_MONOTONIC, shared with the capture helper (a separate process).
+#[cfg(target_os = "linux")]
+pub fn now_us() -> u64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as u64 * 1_000_000 + ts.tv_nsec as u64 / 1000
+}
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub fn now_us() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_micros() as u64

@@ -43,7 +43,7 @@ const HISTORY: usize = 32;
 const AUDIO_FRAMES: usize = 240;
 /// How coarsely the helper delivers audio, in ms (AUDIO header byte 3): the phone sizes its jitter cushion from it.
 /// WASAPI loopback hands over ~10 ms buffers (two packets back to back); the Mac's Core Audio tap ~2.7 ms.
-const AUDIO_BURST_MS: u8 = if cfg!(windows) { 10 } else { 0 };
+const AUDIO_BURST_MS: u8 = if cfg!(any(windows, target_os = "linux")) { 10 } else { 0 };
 
 pub struct Video {
     dest: Mutex<Option<SocketAddr>>,
@@ -230,7 +230,12 @@ impl Video {
 fn default_helper() -> Option<String> {
     Some(std::env::current_exe().ok()?.with_file_name("capture.exe").to_str()?.into())
 }
-#[cfg(not(windows))]
+/// Linux: capture next to the server binary (src/bin/capture/linux.rs, which drives ffmpeg).
+#[cfg(target_os = "linux")]
+fn default_helper() -> Option<String> {
+    Some(std::env::current_exe().ok()?.with_file_name("capture").to_str()?.into())
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 fn default_helper() -> Option<String> {
     None
 }

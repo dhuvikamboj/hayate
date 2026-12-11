@@ -30,6 +30,7 @@ The wire format is documented at the top of [`server/src/main.rs`](../server/src
 |---|---|
 | **To build** | [Rust](https://rustup.rs) (MSVC toolchain on Windows), [Flutter](https://flutter.dev) for the phone app |
 | **Windows PC** | A GPU with a hardware H.264 encoder, the Visual C++ Redistributable (x64) and the [ViGEmBus](https://github.com/nefarius/ViGEmBus) driver. "N" editions of Windows need Microsoft's Media Feature Pack |
+| **Linux** (experimental) | `ffmpeg` on PATH, write access to `/dev/uinput`, see [Linux host](#linux-host-experimental) |
 | **Mac** | Screen Recording and Accessibility permission for your terminal. The Mac host presses keyboard keys and moves the mouse instead of making a controller, and has no rumble |
 
 ### Host
@@ -155,7 +156,7 @@ Results are logged under the tag `MTTEST`. Host-side crypto and loss-recovery lo
 ## Limits
 
 - Android phones only. There is no iOS client (the iOS scaffold was removed).
-- The Windows host is the main target. The Mac host sends keyboard and mouse input and has no rumble, player light, L3, R3 or Guide.
+- The Windows host is the main target. The Linux host is new and has not been run on real hardware by the author. The Mac host sends keyboard and mouse input and has no rumble, player light, L3, R3 or Guide.
 - One phone at a time, one virtual controller.
 - Rumble has only been checked on one phone.
 - Over congested Wi-Fi the audio can underrun; a lower top bitrate and the sound-smoothing setting help.
@@ -171,3 +172,14 @@ In the in-game menu, **Keyboard & mouse mode** turns the phone into a touchpad a
 - A button left down because the phone went quiet is released after 1.5 s.
 - Windows uses the `enigo` crate (SendInput). Windows will not let it control elevated windows (an administrator command prompt, the UAC prompt) unless the host runs as administrator. macOS needs the Accessibility permission.
 - Not covered: clipboard, file transfer, a login screen, multiple monitors (the stream shows the primary display).
+
+## Linux host (experimental)
+
+Written and cross-compiled, but not yet run on a real Linux machine. Expect rough edges and please report them.
+
+- **Input:** a virtual Xbox 360 pad through `/dev/uinput` (buttons, sticks, triggers, D-pad, and rumble from games that use force feedback). Keyboard and mouse mode uses uinput too, with a US key layout; non-ASCII text is skipped.
+- **Video and sound:** `capture` runs `ffmpeg`. X11 uses `x11grab`; Wayland (and anything else) uses `kmsgrab`. Encoder is probed in this order: NVENC, VAAPI, `libx264`. Sound is the default PulseAudio/PipeWire monitor.
+- **Permissions:** install [`linux/99-hayate-uinput.rules`](../linux/99-hayate-uinput.rules), add yourself to the `input` group and log in again. For `kmsgrab` also run `sudo setcap cap_sys_admin+ep $(which ffmpeg)`.
+- **Build and run:** `cd server && cargo build --release && cargo run --release` (`capture` must sit next to `server`). Set `GR_REMOTE=1` to allow keyboard and mouse mode.
+- **Knobs:** `GR_LINUX_CAPTURE=x11|kms`, `GR_LINUX_ENCODER=h264_nvenc|h264_vaapi|libx264`, `GR_LINUX_SIZE=WxH` (when auto-detect fails), `GR_FFMPEG=/path/to/ffmpeg`.
+- **Limits:** the mouse cursor is not drawn with `kmsgrab`. NVIDIA on Wayland is unsupported (no PipeWire capture). The player light is not reported. Frame timestamps are the time the host received each frame, so latency numbers are approximate.

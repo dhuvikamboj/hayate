@@ -1,4 +1,4 @@
-//! Windows screen capture + hardware H.264 encode. Same contract as mac/capture.swift, which the server
+//! Windows screen capture + hardware H.264 encode (Linux: linux.rs). Same contract as mac/capture.swift, which the server
 //! spawns the same way (it looks for capture.exe next to server.exe):
 //!
 //! Usage: capture [maxWidth=1280] [fps=60] [bitrateMbps=20]
@@ -15,6 +15,10 @@
 
 #[cfg(windows)]
 mod win;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod au;
+#[cfg(target_os = "linux")]
+mod linux;
 
 /// Does this Annex-B access unit carry an SPS (NAL type 7) before its first slice?
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -47,9 +51,14 @@ fn main() {
         eprintln!("capture: {e:?}");
         std::process::exit(1);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    if let Err(e) = linux::run() {
+        eprintln!("capture: {e}");
+        std::process::exit(1);
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
-        eprintln!("capture: this helper is Windows-only (macOS uses mac/capture.swift)");
+        eprintln!("capture: this helper is for Windows and Linux (macOS uses mac/capture.swift)");
         std::process::exit(1);
     }
 }

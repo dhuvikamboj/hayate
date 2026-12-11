@@ -53,6 +53,7 @@ The gamepad icon in the bar takes you back to the controller.
 ## Good to know
 
 - Android phones only, one phone at a time.
+- Linux can host too (experimental, input and video via uinput and ffmpeg; see [docs/TECHNICAL.md](docs/TECHNICAL.md#linux-host-experimental)).
 - A Mac can host too, but it types keys and moves the mouse instead of acting as a controller, and has no rumble.
 - If the picture glitches on weak Wi-Fi, try the **Weak Wi-Fi** quality preset.
 - Keep it on your home network; do not expose it to the internet.
